@@ -447,6 +447,24 @@ export default {
   'item:صابون مواعين 500 مل': 'Dish Soap 500 ml',
   'item:صابون مواعين 1 لتر': 'Dish Soap 1 L',
 
+  // items added from the dashboard after the catalogue consolidation.
+  // the four keys with a trailing space are the owner's own typos in the DB —
+  // they must be kept byte-identical to the DB value or the name shows in Arabic.
+  'item:بشكير صغير': 'Small Towel',
+  'item:بشكير متوسط': 'Medium Towel',
+  'item:بشكير كبير': 'Large Towel',
+  'item:تنورة قصيرة': 'Short Skirt',
+  'item:تنورة قصيره ': 'Short Skirt',
+  'item:تنورة طويلة': 'Long Skirt',
+  'item:تنورة طويله ': 'Long Skirt',
+  'item:فستان عادي': 'Everyday Dress',
+  'item:فستان سهرة ': 'Evening Dress',
+  'item:قميص كرتونه': 'Boxed Shirt',
+  'item:قميص كرتونه ': 'Boxed Shirt',
+  'item:ستائر خفيفه (سعر المتر)': 'Light Curtains (price per metre)',
+  'item:ستائر ثقيله (سعر المتر)': 'Heavy Curtains (price per metre)',
+  'item:مخده وسط': 'Medium Pillow',
+
   // Plan names (DB names → English)
   'plan:باقة فردي': 'Individual Plan',
   'plan:باقة زوجي': 'Couple Plan',
