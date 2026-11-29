@@ -85,6 +85,7 @@ export default function CartScreen() {
   const [couponCode, setCouponCode] = useState('')
   const [appliedCoupon, setAppliedCoupon] = useState<any>(null)
   const [couponDiscount, setCouponDiscount] = useState(0)
+  const [promo, setPromo] = useState<{ discount: number; name: string } | null>(null)
   const [couponLoading, setCouponLoading] = useState(false)
   const paymentScrollRef = useRef<ScrollView>(null)
   const [showPickupPicker, setShowPickupPicker] = useState(false)
@@ -247,7 +248,34 @@ export default function CartScreen() {
   }, [coveredItems, overflowCount])
   const fee = useSubscription && uncoveredCount === 0 && overflowCount === 0 ? 0 : deliveryFee
   const subtotalBeforeDiscount = useSubscription ? uncoveredTotal + overflowTotal + fee : totalPrice + fee
-  const orderTotal = Math.max(0, subtotalBeforeDiscount - couponDiscount)
+
+  // A running campaign is applied by the server whether or not the customer types
+  // anything, so the cart asks for it and shows the same figure the order will carry.
+  // Subscriptions are outside promotions, which is why this skips them.
+  const promoBase = useSubscription ? 0 : totalPrice
+  useEffect(() => {
+    let alive = true
+    if (!profile || promoBase <= 0) { setPromo(null); return }
+    ;(async () => {
+      try {
+        const { data } = await supabase.rpc('my_promotion', { p_items_total: promoBase })
+        if (!alive) return
+        const d = Number((data as any)?.discount) || 0
+        setPromo(d > 0 ? { discount: d, name: String((data as any)?.name ?? '') } : null)
+      } catch {
+        if (alive) setPromo(null)
+      }
+    })()
+    return () => { alive = false }
+  }, [profile, promoBase])
+
+  // Coupon and campaign never stack: the bigger one wins, exactly as place_order decides.
+  const promoDiscount = promo?.discount ?? 0
+  const bestDiscount = Math.max(couponDiscount, promoDiscount)
+  const discountLabel = promoDiscount > couponDiscount
+    ? (promo?.name ?? '')
+    : (appliedCoupon ? `${isEn ? 'Coupon' : 'كوبون'} (${appliedCoupon.code})` : '')
+  const orderTotal = Math.max(0, subtotalBeforeDiscount - bestDiscount)
 
   async function applyCoupon() {
     if (!couponCode.trim()) return
@@ -812,7 +840,7 @@ export default function CartScreen() {
                 <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.okText }]}>{isEn ? 'Plan items' : 'قطع الباقة'} ({coveredCount})</Text><Text style={[s.breakdownValue, { color: b.okText }]}>{isEn ? 'Free' : 'مجاناً'}</Text></View>
                 <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.muted }]}>{isEn ? 'Uncovered items' : 'قطع خارج الباقة'} ({uncoveredCount})</Text><Text style={[s.breakdownValue, { color: b.ink2 }]}>{money(uncoveredTotal)} {t('currency')}</Text></View>
                 {fee > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.muted }]}>{isEn ? 'Delivery' : 'التوصيل'}{distanceKm ? ` (${distanceKm} ${isEn ? 'km' : 'كم'})` : ''}</Text><Text style={[s.breakdownValue, { color: b.ink2 }]}>{money(fee)} {t('currency')}</Text></View>}
-                {couponDiscount > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.okText }]}>{isEn ? 'Coupon' : 'كوبون'} ({appliedCoupon?.code})</Text><Text style={[s.breakdownValue, { color: b.okText }]}>-{money(couponDiscount)} {t('currency')}</Text></View>}
+                {bestDiscount > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.okText }]}>{discountLabel}</Text><Text style={[s.breakdownValue, { color: b.okText }]}>-{money(bestDiscount)} {t('currency')}</Text></View>}
                 <View style={[s.totalRow, s.totalLine, { borderTopColor: b.raisedBorder }]}>
                   <Text style={[s.totalLabel, { color: b.ink }]}>{isEn ? 'Amount to pay' : 'المبلغ المطلوب'}</Text>
                   <Text style={[s.totalValue, { color: b.isDark ? '#38BDF8' : '#0284C7' }]}>{money(orderTotal)} <Text style={[s.totalCur, { color: b.muted }]}>{t('currency')}</Text></Text>
@@ -828,7 +856,7 @@ export default function CartScreen() {
             <>
               <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.muted }]}>{isEn ? 'Subtotal' : 'المجموع'}</Text><Text style={[s.breakdownValue, { color: b.ink2 }]}>{money(totalPrice)} {t('currency')}</Text></View>
               {deliveryFee > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.muted }]}>{isEn ? 'Delivery' : 'التوصيل'}{distanceKm ? ` (${distanceKm} ${isEn ? 'km' : 'كم'})` : ''}</Text><Text style={[s.breakdownValue, { color: b.ink2 }]}>{money(deliveryFee)} {t('currency')}</Text></View>}
-              {couponDiscount > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.okText }]}>{isEn ? 'Coupon' : 'كوبون'} ({appliedCoupon?.code})</Text><Text style={[s.breakdownValue, { color: b.okText }]}>-{money(couponDiscount)} {t('currency')}</Text></View>}
+              {bestDiscount > 0 && <View style={s.totalRow}><Text style={[s.breakdownLabel, { color: b.okText }]}>{discountLabel}</Text><Text style={[s.breakdownValue, { color: b.okText }]}>-{money(bestDiscount)} {t('currency')}</Text></View>}
               <View style={[s.totalRow, s.totalLine, { borderTopColor: b.raisedBorder }]}>
                 <Text style={[s.totalLabel, { color: b.ink }]}>{isEn ? 'Total' : 'الإجمالي'}</Text>
                 <Text style={[s.totalValue, { color: b.isDark ? '#38BDF8' : '#0284C7' }]}>{money(orderTotal)} <Text style={[s.totalCur, { color: b.muted }]}>{t('currency')}</Text></Text>

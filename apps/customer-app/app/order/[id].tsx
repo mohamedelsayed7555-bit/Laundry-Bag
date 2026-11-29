@@ -159,7 +159,7 @@ export default function OrderDetailsScreen() {
     if (!profile?.id) return
     const { data } = await supabase
       .from('orders')
-      .select('id, order_number, status, service_type, items_count, total, subtotal, discount, coupon_code, delivery_fee, cancellation_fee, notes, payment_method, payment_status, driver_id, rated_at, rating_service, rating_driver, rating_note, gift_included, created_at, pickup_location, delivery_location, subscription_id, order_type, driver:users!orders_driver_id_fkey(name, phone)')
+      .select('id, order_number, status, service_type, items_count, total, subtotal, discount, coupon_code, discount_label, delivery_fee, cancellation_fee, notes, payment_method, payment_status, driver_id, rated_at, rating_service, rating_driver, rating_note, gift_included, created_at, pickup_location, delivery_location, subscription_id, order_type, driver:users!orders_driver_id_fkey(name, phone)')
       .eq('id', id)
       .eq('customer_id', profile.id)
       .single()
@@ -438,7 +438,7 @@ export default function OrderDetailsScreen() {
           <View style={n.line}><Text style={[n.lineLabel, { color: b.ink2 }]}>{t('deliveryFee')}</Text><Text style={[n.lineValue, { color: b.ink }]}>{money(order.delivery_fee)} {cur}</Text></View>
         )}
         {order.discount > 0 && (
-          <View style={n.line}><Text style={[n.lineLabel, { color: b.ink2 }]}>{isEn ? 'Coupon' : 'كوبون'}{order.coupon_code ? ` (${order.coupon_code})` : ''}</Text><Text style={[n.lineValue, { color: b.okText }]}>-{money(order.discount)} {cur}</Text></View>
+          <View style={n.line}><Text style={[n.lineLabel, { color: b.ink2 }]}>{order.discount_label ? order.discount_label : `${isEn ? 'Coupon' : 'كوبون'}${order.coupon_code ? ` (${order.coupon_code})` : ''}`}</Text><Text style={[n.lineValue, { color: b.okText }]}>-{money(order.discount)} {cur}</Text></View>
         )}
         {order.status === 'cancelled' && order.cancellation_fee > 0 && (
           <View style={n.line}><Text style={[n.lineLabel, { color: b.ink2 }]}>{t('cancellationFee')}</Text><Text style={[n.lineValue, { color: b.dangerText }]}>{money(order.cancellation_fee)} {cur}</Text></View>

@@ -154,6 +154,7 @@ export const ROUTE_PERMISSIONS: Record<string, string> = {
   '/audit': 'audit.view',
   '/actions': 'orders.view',
   '/coupons': 'orders.edit',
+  '/promotions': 'orders.edit',
   '/settings': 'settings.view',
   '/notifications': 'notifications.view',
   '/ratings': 'ratings.view',

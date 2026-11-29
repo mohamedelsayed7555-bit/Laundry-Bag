@@ -82,7 +82,7 @@ export default function FinancePage() {
 
     // Load rows for the table (paginated display)
     let oQuery = supabase.from('orders')
-      .select('id, order_number, status, total, delivery_fee, cancellation_fee, payment_status, payment_method, subscription_id, created_at, customer:users!orders_customer_id_fkey(name, customer_code)')
+      .select('id, order_number, status, total, subtotal, discount, discount_label, delivery_fee, cancellation_fee, payment_status, payment_method, subscription_id, created_at, customer:users!orders_customer_id_fkey(name, customer_code)')
       .order('created_at', { ascending: false })
       .limit(200)
     if (from) oQuery = oQuery.gte('created_at', from)
@@ -204,6 +204,20 @@ export default function FinancePage() {
       </span>
     )},
     { key: 'customer', label: 'العميل', render: (item: any) => item._customerName },
+    // عرض فقط — الخصم ما بيدخلش في أي حساب إيرادات. المبلغ تحت هو المقبوض الفعلي.
+    { key: 'discount', label: 'الخصم', render: (item: any) => {
+      const d = Number(item.discount) || 0
+      if (item._source !== 'order' || d <= 0) return <span className="text-slate-300">—</span>
+      return (
+        <span className="whitespace-nowrap">
+          <span className="text-slate-400 line-through text-[11px]">{(Number(item.subtotal) || 0).toFixed(2)}</span>
+          <span className="text-rose-600 font-medium text-[11px] mr-1.5">−{d.toFixed(2)}</span>
+          {item.discount_label && (
+            <span className="block text-[10px] text-slate-400 leading-tight">{item.discount_label}</span>
+          )}
+        </span>
+      )
+    }},
     { key: 'total', label: 'المبلغ', render: (item: any) => <span className="font-semibold">{item._amount?.toFixed(2)} ج.م</span> },
     { key: 'payment_method', label: 'طريقة الدفع', render: (item: any) => paymentLabel[item.payment_method] ?? item.payment_method },
     { key: 'payment_status', label: 'حالة الدفع', render: (item: any) => (
