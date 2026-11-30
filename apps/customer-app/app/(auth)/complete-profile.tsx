@@ -31,6 +31,8 @@ export default function CompleteProfileScreen() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [errors, setErrors] = useState<{ name?: string; phone?: string; server?: string }>({})
+  // The number belongs to an order he placed before the app existed for him.
+  const [welcomeBack, setWelcomeBack] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -60,7 +62,15 @@ export default function CompleteProfileScreen() {
     // else's number here would be an account takeover, not a sign-up.
     const { data: taken } = await supabase.rpc('is_phone_registered', { p_phone: phone.trim() })
     if (taken) {
+      // A number the shop entered by hand carries his earlier orders. Google gives us
+      // no password to put on that record, so he is sent to the normal sign-up where he
+      // picks one himself and the record becomes his — orders, code and all.
+      const { data: claimable } = await supabase.rpc('is_claimable_walkin', { p_phone: phone.trim() })
       setLoading(false)
+      if (claimable) {
+        setWelcomeBack(phone.trim())
+        return
+      }
       setErrors({ phone: t('authPhoneTaken') })
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {})
       return
@@ -87,6 +97,40 @@ export default function CompleteProfileScreen() {
   }
 
   const align = { textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left' }
+
+  // He has ordered from us before on this number; the record with those orders needs a
+  // password on it, and Google does not give one. The normal sign-up does.
+  if (welcomeBack) {
+    return (
+      <View style={[s.root, { backgroundColor: th.bg }]}>
+        <StatusBar style={th.isDark ? 'light' : 'dark'} />
+        <TintBackground />
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingBottom: insets.bottom + 24 }}>
+          <Animated.View entering={FadeInDown.duration(500)}>
+            <Text style={{ fontSize: 44, textAlign: 'center', marginBottom: 12 }}>👋</Text>
+            <Text style={[s.h, { color: th.ink, textAlign: 'center' }]}>
+              {isRTL ? 'أهلاً بيك تاني!' : 'Welcome back!'}
+            </Text>
+            <Text style={[s.p, { color: th.muted, textAlign: 'center', lineHeight: 24 }]}>
+              {isRTL
+                ? `إنت طلبت من Laundry Bag قبل كده على الرقم ${welcomeBack}.\nكمّل التسجيل وهتلاقي طلباتك السابقة كلها مستنياك.`
+                : `You have ordered from Laundry Bag before on ${welcomeBack}. Finish signing up and your past orders will be waiting for you.`}
+            </Text>
+            <View style={{ height: 24 }} />
+            <PrimaryButton
+              title={isRTL ? 'كمّل التسجيل' : 'Continue sign-up'}
+              onPress={async () => { await signOut(); router.replace('/(auth)/sign-up') }}
+            />
+            <TouchableOpacity onPress={() => setWelcomeBack(null)} style={{ marginTop: 16 }}>
+              <Text style={[s.p, { color: th.muted, textAlign: 'center', fontSize: 13 }]}>
+                {isRTL ? 'أستخدم رقم تاني' : 'Use a different number'}
+              </Text>
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
+      </View>
+    )
+  }
 
   return (
     <View style={[s.root, { backgroundColor: th.bg }]}>

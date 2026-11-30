@@ -6,6 +6,8 @@ import { supabase, logAuditClient } from '@/lib/supabase'
 import DataTable from '@/components/ui/DataTable'
 import Badge from '@/components/ui/Badge'
 import Modal from '@/components/ui/Modal'
+import CustomerPicker from '@/components/ui/CustomerPicker'
+import LocationPicker from '@/components/ui/LocationPicker'
 import {
   ClipboardList,
   Plus,
@@ -51,8 +53,9 @@ export default function OrdersPage() {
   const [bulkUpdating, setBulkUpdating] = useState(false)
   const [drivers, setDrivers] = useState<any[]>([])
   const [customers, setCustomers] = useState<any[]>([])
+  const [custAddresses, setCustAddresses] = useState<any[]>([])
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ customer_id: '', notes: '', order_type: 'delivery' as 'delivery' | 'walkin', walkin_name: '', walkin_phone: '' })
+  const [form, setForm] = useState({ customer_id: '', notes: '', order_type: 'delivery' as 'delivery' | 'walkin', walkin_name: '', walkin_phone: '', discount: 0, discount_label: '', address_id: '' })
   const [messages, setMessages] = useState<any[]>([])
   const [msgsLoading, setMsgsLoading] = useState(false)
   const [cancelModal, setCancelModal] = useState<{ id: string; orderNumber: string } | null>(null)
@@ -133,10 +136,21 @@ export default function OrdersPage() {
     setLoading(false)
   }
 
+  async function loadAddresses(customerId: string) {
+    if (!customerId) { setCustAddresses([]); return }
+    const { data } = await supabase.from('addresses')
+      .select('id, label, lat, lng, building, floor, apartment, landmark, is_default')
+      .eq('user_id', customerId)
+      .order('is_default', { ascending: false })
+    setCustAddresses(data ?? [])
+  }
+
+  useEffect(() => { loadAddresses(form.customer_id) }, [form.customer_id])
+
   async function loadDriversCustomers() {
     const [d, c] = await Promise.all([
       supabase.from('users').select('id, name, phone').eq('role', 'driver').eq('is_active', true),
-      supabase.from('users').select('id, name, phone, customer_code').eq('role', 'customer'),
+      supabase.from('users').select('id, name, phone, customer_code, email').eq('role', 'customer'),
     ])
     setDrivers(d.data ?? [])
     setCustomers(c.data ?? [])
@@ -324,36 +338,46 @@ export default function OrdersPage() {
   async function handleAddOrder(e: React.FormEvent) {
     e.preventDefault()
     const isWalkin = form.order_type === 'walkin'
-    if (isWalkin && !isValidEgyptianPhone(form.walkin_phone)) { toast('رقم الموبايل غير صحيح — يجب أن يبدأ بـ 01 ويكون 11 رقم', 'error'); return }
+    if (!form.customer_id) { toast('اختر العميل أو أضف عميل جديد', 'error'); return }
+    // من غير عنوان السائق مش هيعرف يروح فين، والتوزيع التلقائي مش هيلاقي أقرب سائق
+    if (!isWalkin && !form.address_id) { toast('اختر عنوان الاستلام أو أضف واحد من لينك اللوكيشن', 'error'); return }
     if (orderItems.length === 0) { toast('أضف قطعة واحدة على الأقل', 'error'); return }
+
+    const subtotal = orderSubtotal
+    const fee = isWalkin ? 0 : deliveryFeeSetting
+    // الخصم على قيمة الخدمات بس — التوصيل بره، زي الحملات بالظبط
+    const discount = Math.min(Math.max(Number(form.discount) || 0, 0), subtotal)
+    if (discount > 0 && !form.discount_label.trim()) { toast('اكتب سبب الخصم', 'error'); return }
+
     setSaving(true)
-    const total = orderSubtotal
-
-    let customerId = form.customer_id
-
-    if (isWalkin) {
-      const { data: existing } = await supabase.from('users').select('id').eq('phone', form.walkin_phone).eq('role', 'customer').single()
-      if (existing) {
-        customerId = existing.id
-      } else {
-        const { data: newId, error: rpcErr } = await supabase.rpc('create_walkin_customer', { p_name: form.walkin_name, p_phone: form.walkin_phone })
-        if (rpcErr || !newId) { setSaving(false); toast('خطأ في إنشاء العميل', 'error'); return }
-        customerId = newId
-      }
-    }
+    const customerId = form.customer_id
+    const picked = customers.find(c => c.id === customerId)
+    const pickedAddr = !isWalkin ? custAddresses.find(a => a.id === form.address_id) : null
+    const walkinNote = `[من المحل] ${picked?.name ?? ''} - ${picked?.phone ?? ''}`
 
     const { error } = await supabase.from('orders').insert({
       customer_id: customerId, service_type: orderItems[0].service_type,
       items: orderItems, items_count: orderCount,
-      notes: isWalkin ? `[من المحل] ${form.walkin_name} - ${form.walkin_phone}${form.notes ? '\n' + form.notes : ''}` : (form.notes || null),
+      notes: isWalkin ? (form.notes ? walkinNote + '\n' + form.notes : walkinNote) : (form.notes || null),
       status: isWalkin ? 'processing' : 'pending',
       payment_status: 'pending', payment_method: 'cash',
-      subtotal: total, delivery_fee: isWalkin ? 0 : deliveryFeeSetting, total: isWalkin ? total : total + deliveryFeeSetting, delivery_location: {},
+      address_id: !isWalkin && form.address_id ? form.address_id : null,
+      // التوزيع التلقائي بيدور على أقرب سائق بالإحداثيات دي، والسائق بيفتح الخريطة منها
+      pickup_location: pickedAddr
+        ? { lat: Number(pickedAddr.lat), lng: Number(pickedAddr.lng), label: pickedAddr.label }
+        : {},
+      subtotal, delivery_fee: fee,
+      discount: discount || 0,
+      discount_label: discount > 0 ? form.discount_label.trim() : null,
+      total: Math.max(0, subtotal + fee - discount),
+      delivery_location: pickedAddr
+        ? { lat: Number(pickedAddr.lat), lng: Number(pickedAddr.lng), label: pickedAddr.label }
+        : {},
     })
     setSaving(false)
     if (!error) {
       setShowAdd(false)
-      setForm({ customer_id: '', notes: '', order_type: 'delivery', walkin_name: '', walkin_phone: '' })
+      setForm({ customer_id: '', notes: '', order_type: 'delivery', walkin_name: '', walkin_phone: '', discount: 0, discount_label: '', address_id: '' })
       setOrderItems([]); setPick({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
       loadOrders(); toast(isWalkin ? 'تم إضافة طلب من المحل' : 'تم إضافة الطلب')
     } else { console.error('Order insert error:', error); toast('حدث خطأ', 'error') }
@@ -762,22 +786,28 @@ export default function OrdersPage() {
           {form.order_type === 'delivery' ? (
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1.5">العميل <span className="text-red-400">*</span></label>
-            <select value={form.customer_id} onChange={e => setForm({ ...form, customer_id: e.target.value })} required className={inputClass}>
-              <option value="">اختر عميل...</option>
-              {customers.map(c => <option key={c.id} value={c.id}>{c.name} ({c.customer_code})</option>)}
-            </select>
+            <CustomerPicker customers={customers} value={form.customer_id}
+              onChange={id => setForm({ ...form, customer_id: id, address_id: '' })}
+              onCreated={loadDriversCustomers} />
+            <div className="mt-3">
+              <label className="block text-xs font-medium text-gray-500 mb-1.5">
+                عنوان الاستلام <span className="text-red-400">*</span>
+              </label>
+              <LocationPicker
+                customerId={form.customer_id || null}
+                addresses={custAddresses}
+                value={form.address_id || null}
+                onChange={id => setForm({ ...form, address_id: id ?? '' })}
+                onSaved={() => loadAddresses(form.customer_id)} />
+            </div>
           </div>
           ) : (
-          <>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1.5">اسم العميل <span className="text-red-400">*</span></label>
-              <input type="text" value={form.walkin_name} onChange={e => setForm({ ...form, walkin_name: e.target.value })} required className={inputClass} placeholder="اسم العميل" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1.5">رقم الموبايل <span className="text-red-400">*</span></label>
-              <input type="tel" value={form.walkin_phone} onChange={e => setForm({ ...form, walkin_phone: e.target.value })} required className={inputClass} placeholder="01xxxxxxxxx" dir="ltr" />
-            </div>
-          </>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1.5">العميل <span className="text-red-400">*</span></label>
+            <CustomerPicker customers={customers} value={form.customer_id}
+              onChange={id => setForm({ ...form, customer_id: id })}
+              onCreated={loadDriversCustomers} />
+          </div>
           )}
           <div className="border border-surface-border rounded-xl p-3 space-y-3 bg-surface-muted/20">
             <label className="block text-xs font-semibold text-gray-600">القطع <span className="text-red-400">*</span></label>
@@ -868,6 +898,27 @@ export default function OrdersPage() {
                 <span className="font-bold text-gray-800">الإجمالي: {(orderSubtotal + (form.order_type === 'delivery' ? deliveryFeeSetting : 0)).toFixed(2)} ج.م</span>
               </div>
             )}
+          </div>
+          <div className="border border-surface-border rounded-xl p-3 space-y-2.5 bg-surface-muted/20">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-gray-500">خصم (اختياري)</label>
+              {Number(form.discount) > 0 && (
+                <span className="text-[11px] text-emerald-600 font-medium">
+                  المطلوب: {Math.max(0, orderSubtotal + (form.order_type === 'walkin' ? 0 : deliveryFeeSetting) - Math.min(Number(form.discount) || 0, orderSubtotal)).toFixed(2)} ج.م
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input type="number" min={0} max={orderSubtotal} value={form.discount || ''}
+                onChange={e => setForm({ ...form, discount: Number(e.target.value) || 0 })}
+                className={inputClass} placeholder="المبلغ بالجنيه" dir="ltr" />
+              <input type="text" value={form.discount_label}
+                onChange={e => setForm({ ...form, discount_label: e.target.value })}
+                className={inputClass} placeholder="السبب — مثال: خصم خاص" />
+            </div>
+            <p className="text-[10px] text-gray-400 leading-relaxed">
+              الخصم على قيمة الخدمات بس — رسوم التوصيل مش داخلة. السبب بيظهر للعميل وللسائق.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1.5">ملاحظات</label>

@@ -189,7 +189,9 @@ begin
     where pr.is_active
       and now() >= pr.starts_at
       and now() <= pr.ends_at
-      and (pr.scope = 'all' or (pr.scope = 'customer' and pr.customer_id = v_uid))
+      and (pr.scope = 'all'
+           or (pr.scope = 'customer'
+               and (pr.customer_id = v_uid or v_uid = any(coalesce(pr.customer_ids, '{}')))))
     order by
       (case when pr.type = 'percentage'
             then least(v_items_total * pr.value / 100, coalesce(pr.max_discount, 1e12))

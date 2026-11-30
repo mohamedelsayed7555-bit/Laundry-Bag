@@ -143,6 +143,17 @@ export default function WelcomeScreen() {
       return
     }
     Keyboard.dismiss()
+    // A number on file normally means an account with a password, so the sign-in screen
+    // is where it belongs. The exception is a customer the shop entered by hand: there is
+    // no password on that record yet, so he is sent to sign-up to put one there and keep
+    // the orders already sitting under his number.
+    if (data) {
+      const { data: claimable } = await supabase.rpc('is_claimable_walkin', { p_phone: value })
+      if (claimable) {
+        router.push({ pathname: '/(auth)/sign-up', params: { phone: value, claim: '1' } })
+        return
+      }
+    }
     router.push({ pathname: data ? '/(auth)/sign-in' : '/(auth)/sign-up', params: { phone: value } })
   }
 

@@ -227,14 +227,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signUp(email: string, password: string, name: string, phone: string) {
     const en = await isEn()
+    // A number already on file usually belongs to someone, and the sign-up stops there.
+    // The exception is a customer the shop entered by hand who has never opened the app:
+    // that row holds his orders and his customer code, so instead of turning him away we
+    // hand the same record over to the e-mail and password he is typing right now.
     const { data: phoneTaken } = await supabase.rpc('is_phone_registered', { p_phone: phone.trim() })
-    if (phoneTaken) return { error: en ? 'Phone number already registered' : 'رقم الموبايل مسجل بالفعل' }
+    let claiming = false
+    if (phoneTaken) {
+      const { data: claimable } = await supabase.rpc('is_claimable_walkin', { p_phone: phone.trim() })
+      if (!claimable) return { error: en ? 'Phone number already registered' : 'رقم الموبايل مسجل بالفعل' }
+      claiming = true
+    }
 
     // A password account must have a real inbox: it is the only way the customer can
     // reset it himself. Whoever does not want to give one signs in with Google instead,
     // and that account has no password to forget.
     const authEmail = email.trim().toLowerCase()
     if (!authEmail) return { error: en ? 'Email is required to recover your account' : 'البريد الإلكتروني مطلوب عشان تقدر ترجّع حسابك' }
+
+    // The record is already there; it only needs his own e-mail and password on it.
+    // Creating a second account would leave his orders stranded on the first one.
+    if (claiming) {
+      const { error: claimErr } = await supabase.rpc('claim_walkin_account', {
+        p_phone: phone.trim(), p_email: authEmail, p_password: password, p_name: name.trim(),
+      })
+      if (claimErr) {
+        const m = claimErr.message ?? ''
+        if (m.includes('email_taken'))
+          return { error: en ? 'Email already registered' : 'البريد الإلكتروني مسجل بالفعل' }
+        if (m.includes('invalid_input'))
+          return { error: en ? 'Password must be at least 8 characters' : 'كلمة المرور لازم تكون 8 حروف على الأقل' }
+        // not_claimable: someone took it in the meantime, so fall back to the old answer
+        return { error: en ? 'Phone number already registered' : 'رقم الموبايل مسجل بالفعل' }
+      }
+      const { error: signInErr } = await supabase.auth.signInWithPassword({ email: authEmail, password })
+      if (signInErr) return { error: signInErr.message }
+      return { error: null }
+    }
 
     // Pass name/phone as sign-up metadata so the handle_new_user trigger writes the
     // real values into public.users at creation time. Otherwise the row is created

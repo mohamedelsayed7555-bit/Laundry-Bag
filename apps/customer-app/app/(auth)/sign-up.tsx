@@ -23,7 +23,7 @@ export default function SignUpScreen() {
   const { t, locale, isRTL } = useLanguage()
   const router = useRouter()
   const insets = useSafeAreaInsets()
-  const { phone = '' } = useLocalSearchParams<{ phone: string }>()
+  const { phone = '', claim } = useLocalSearchParams<{ phone: string; claim?: string }>()
   const { signUp, signInWithGoogle, googleAvailable, signInWithApple, appleAvailable } = useAuth()
 
   const [name, setName] = useState('')
@@ -134,8 +134,24 @@ export default function SignUpScreen() {
           </View>
 
           <Animated.View entering={FadeInDown.duration(500)}>
-            <Text style={[s.h, { color: th.ink }, align]}>{t('authSignupTitle')}</Text>
-            <Text style={[s.p, { color: th.muted }, align]}>{t('authSignupSub')}</Text>
+            {claim === '1' ? (
+              <>
+                <Text style={{ fontSize: 40, marginBottom: 6 }}>👋</Text>
+                <Text style={[s.h, { color: th.ink }, align]}>
+                  {isRTL ? 'أهلاً بيك تاني!' : 'Welcome back!'}
+                </Text>
+                <Text style={[s.p, { color: th.muted, lineHeight: 23 }, align]}>
+                  {isRTL
+                    ? 'إنت طلبت من Laundry Bag قبل كده على الرقم ده.\nكمّل التسجيل وهتلاقي طلباتك السابقة كلها مستنياك.'
+                    : 'You have ordered from Laundry Bag before on this number. Finish signing up and your past orders will be waiting for you.'}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={[s.h, { color: th.ink }, align]}>{t('authSignupTitle')}</Text>
+                <Text style={[s.p, { color: th.muted }, align]}>{t('authSignupSub')}</Text>
+              </>
+            )}
 
             <View style={[s.verified, { backgroundColor: th.okBg, borderColor: th.isDark ? 'rgba(34,197,94,0.3)' : '#C3EED3' }]}>
               <CircleCheck size={14} color={th.ok} />

@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import DataTable from '@/components/ui/DataTable'
 import Badge from '@/components/ui/Badge'
 import Modal from '@/components/ui/Modal'
-import { Plus, Edit2, Power, Trash2, Megaphone, Users, User } from 'lucide-react'
+import { Plus, Edit2, Power, Trash2, Megaphone, Users, User, Search } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useToast } from '@/components/ui/Toast'
 import PermissionGate from '@/components/ui/PermissionGate'
@@ -17,7 +17,7 @@ interface PromoForm {
   value: number
   max_discount: number | null
   scope: 'all' | 'customer'
-  customer_id: string | null
+  customer_ids: string[]
   starts_at: string
   ends_at: string
 }
@@ -32,7 +32,7 @@ const emptyForm = (): PromoForm => {
   const end = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
   return {
     name: '', type: 'percentage', value: 50, max_discount: null,
-    scope: 'all', customer_id: null,
+    scope: 'all', customer_ids: [],
     starts_at: localInput(now), ends_at: localInput(end),
   }
 }
@@ -46,6 +46,26 @@ export default function PromotionsPage() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState<PromoForm>(emptyForm())
   const [deleteConfirm, setDeleteConfirm] = useState<any>(null)
+  const [custQuery, setCustQuery] = useState('')
+
+  function toggleCustomer(id: string) {
+    setForm(f => ({
+      ...f,
+      customer_ids: f.customer_ids.includes(id)
+        ? f.customer_ids.filter(x => x !== id)
+        : [...f.customer_ids, id],
+    }))
+  }
+
+  const filteredCustomers = useMemo(() => {
+    const q = custQuery.trim().toLowerCase()
+    if (!q) return customers.slice(0, 60)
+    return customers.filter(c =>
+      (c.name ?? '').toLowerCase().includes(q) ||
+      (c.phone ?? '').includes(q) ||
+      (c.customer_code ?? '').toLowerCase().includes(q)
+    ).slice(0, 60)
+  }, [customers, custQuery])
   const { toast } = useToast()
   const { hasPermission } = useAuth()
 
@@ -71,7 +91,8 @@ export default function PromotionsPage() {
       value: Number(form.value),
       max_discount: form.type === 'percentage' && form.max_discount ? Number(form.max_discount) : null,
       scope: form.scope,
-      customer_id: form.scope === 'customer' ? form.customer_id : null,
+      customer_id: null,
+      customer_ids: form.scope === 'customer' ? form.customer_ids : null,
       starts_at: new Date(form.starts_at).toISOString(),
       ends_at: new Date(form.ends_at).toISOString(),
     }
@@ -81,7 +102,7 @@ export default function PromotionsPage() {
     if (!form.name.trim()) { toast('اكتب اسم الحملة — ده اللي العميل هيشوفه', 'error'); return false }
     if (!(Number(form.value) > 0)) { toast('قيمة الخصم لازم تكون أكبر من صفر', 'error'); return false }
     if (form.type === 'percentage' && Number(form.value) > 100) { toast('النسبة مينفعش تزيد عن 100%', 'error'); return false }
-    if (form.scope === 'customer' && !form.customer_id) { toast('اختار العميل', 'error'); return false }
+    if (form.scope === 'customer' && form.customer_ids.length === 0) { toast('اختار عميل واحد على الأقل', 'error'); return false }
     if (new Date(form.ends_at) <= new Date(form.starts_at)) { toast('تاريخ النهاية لازم يكون بعد البداية', 'error'); return false }
     return true
   }
@@ -123,10 +144,12 @@ export default function PromotionsPage() {
     setForm({
       name: item.name, type: item.type, value: Number(item.value),
       max_discount: item.max_discount ? Number(item.max_discount) : null,
-      scope: item.scope, customer_id: item.customer_id,
+      scope: item.scope,
+      customer_ids: item.customer_ids ?? (item.customer_id ? [item.customer_id] : []),
       starts_at: localInput(new Date(item.starts_at)),
       ends_at: localInput(new Date(item.ends_at)),
     })
+    setCustQuery('')
     setEditItem(item)
   }
 
@@ -152,13 +175,21 @@ export default function PromotionsPage() {
         </div>
       </div>
     )},
-    { key: 'scope', label: 'لمين', render: (r: any) => r.scope === 'all'
-      ? <span className="inline-flex items-center gap-1 text-emerald-600 text-xs font-medium"><Users size={13}/> كل العملاء</span>
-      : <span className="inline-flex items-center gap-1 text-blue-600 text-xs font-medium">
-          <User size={13}/> {r.customer?.name ?? '—'}
-          {r.customer?.customer_code && <span className="text-slate-400">({r.customer.customer_code})</span>}
+    { key: 'scope', label: 'لمين', render: (r: any) => {
+      if (r.scope === 'all') {
+        return <span className="inline-flex items-center gap-1 text-emerald-600 text-xs font-medium"><Users size={13}/> كل العملاء</span>
+      }
+      const ids: string[] = r.customer_ids ?? (r.customer_id ? [r.customer_id] : [])
+      const names = ids.map(id => customers.find(c => c.id === id)?.name).filter(Boolean) as string[]
+      if (names.length === 0) return <span className="text-slate-400 text-xs">—</span>
+      return (
+        <span className="inline-flex items-center gap-1 text-blue-600 text-xs font-medium"
+              title={names.join('، ')}>
+          <User size={13}/>
+          {names.length === 1 ? names[0] : `${names[0]} و${names.length - 1} غيره`}
         </span>
-    },
+      )
+    }},
     { key: 'period', label: 'المدة', render: (r: any) => (
       <div className="text-[11px] leading-relaxed">
         <div>من {fmt(r.starts_at)}</div>
@@ -227,26 +258,70 @@ export default function PromotionsPage() {
       <div>
         <label className="block text-sm font-medium mb-1">الحملة لمين</label>
         <select value={form.scope}
-          onChange={e => setForm({ ...form, scope: e.target.value as any, customer_id: null })}
+          onChange={e => setForm({ ...form, scope: e.target.value as any, customer_ids: [] })}
           className="w-full border rounded-xl px-3 py-2 text-sm">
           <option value="all">كل العملاء</option>
-          <option value="customer">عميل واحد بعينه</option>
+          <option value="customer">عملاء محددين</option>
         </select>
       </div>
 
       {form.scope === 'customer' && (
         <div>
-          <label className="block text-sm font-medium mb-1">العميل</label>
-          <select value={form.customer_id ?? ''}
-            onChange={e => setForm({ ...form, customer_id: e.target.value || null })}
-            className="w-full border rounded-xl px-3 py-2 text-sm">
-            <option value="">— اختار عميل —</option>
-            {customers.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.name} — {c.phone}{c.customer_code ? ` (${c.customer_code})` : ''}
-              </option>
-            ))}
-          </select>
+          <label className="block text-sm font-medium mb-1">
+            العملاء
+            {form.customer_ids.length > 0 && (
+              <span className="text-blue-600 font-normal"> — متحدد {form.customer_ids.length}</span>
+            )}
+          </label>
+
+          {/* المختارين */}
+          {form.customer_ids.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {form.customer_ids.map(id => {
+                const c = customers.find(x => x.id === id)
+                return (
+                  <span key={id}
+                    className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg px-2 py-1 text-xs">
+                    {c?.name ?? '—'}
+                    <button type="button" onClick={() => toggleCustomer(id)}
+                      className="hover:text-blue-900 font-bold leading-none">×</button>
+                  </span>
+                )
+              })}
+              <button type="button" onClick={() => setForm({ ...form, customer_ids: [] })}
+                className="text-xs text-rose-500 hover:underline px-1">مسح الكل</button>
+            </div>
+          )}
+
+          {/* البحث */}
+          <div className="relative">
+            <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={custQuery} onChange={e => setCustQuery(e.target.value)}
+              placeholder="ابحث بالاسم أو رقم الموبايل…"
+              className="w-full border rounded-xl pr-9 pl-3 py-2 text-sm" />
+          </div>
+
+          {/* النتايج */}
+          <div className="mt-1.5 border rounded-xl max-h-48 overflow-y-auto divide-y">
+            {filteredCustomers.length === 0 ? (
+              <p className="p-3 text-xs text-slate-400 text-center">مفيش عميل بالبحث ده</p>
+            ) : filteredCustomers.map(c => {
+              const on = form.customer_ids.includes(c.id)
+              return (
+                <button key={c.id} type="button" onClick={() => toggleCustomer(c.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm text-right hover:bg-slate-50 ${on ? 'bg-blue-50' : ''}`}>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${on ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'}`}>
+                      {on && <span className="text-[10px] leading-none">✓</span>}
+                    </span>
+                    <span className="truncate">{c.name}</span>
+                    {c.customer_code && <span className="text-slate-400 text-xs shrink-0">({c.customer_code})</span>}
+                  </span>
+                  <span className="text-slate-400 text-xs shrink-0" dir="ltr">{c.phone}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -280,7 +355,7 @@ export default function PromotionsPage() {
           <p className="text-sm text-slate-500 mt-0.5">خصم بيتطبق تلقائي من غير ما العميل يكتب أي كود.</p>
         </div>
         <PermissionGate permission="orders.edit">
-          <button onClick={() => { setForm(emptyForm()); setShowAdd(true) }}
+          <button onClick={() => { setForm(emptyForm()); setCustQuery(''); setShowAdd(true) }}
             className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-blue-700">
             <Plus size={16}/> حملة جديدة
           </button>
