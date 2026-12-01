@@ -10,16 +10,23 @@ import { motion } from 'framer-motion'
 import { useToast } from '@/components/ui/Toast'
 import PermissionGate from '@/components/ui/PermissionGate'
 import { useAuth } from '@/lib/auth-context'
+import { SERVICE_TYPE_LABELS, type ServiceType } from '@cleano/shared-types'
+
+const svcLabel = (s: string) => SERVICE_TYPE_LABELS[s as ServiceType] ?? s
+
+type PromoType = 'percentage' | 'fixed' | 'per_service'
 
 interface PromoForm {
   name: string
-  type: 'percentage' | 'fixed'
+  type: PromoType
   value: number
   max_discount: number | null
   scope: 'all' | 'customer'
   customer_ids: string[]
   starts_at: string
   ends_at: string
+  /** نسبة لكل خدمة — تستخدم مع per_service بس. الخدمة اللي مش هنا مفيش عليها خصم */
+  rates: Record<string, number>
 }
 
 // الافتراضي: يبدأ دلوقتي وينتهي بعد 3 أيام
@@ -32,9 +39,19 @@ const emptyForm = (): PromoForm => {
   const end = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
   return {
     name: '', type: 'percentage', value: 50, max_discount: null,
-    scope: 'all', customer_ids: [],
+    scope: 'all', customer_ids: [], rates: {},
     starts_at: localInput(now), ends_at: localInput(end),
   }
+}
+
+/** الصفوف اللي فيها نسبة فعلاً — ده اللي بيتبعت للسيرفر */
+function cleanRates(rates: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(rates)) {
+    const n = Number(v)
+    if (Number.isFinite(n) && n > 0) out[k] = n
+  }
+  return out
 }
 
 export default function PromotionsPage() {
@@ -47,6 +64,8 @@ export default function PromotionsPage() {
   const [form, setForm] = useState<PromoForm>(emptyForm())
   const [deleteConfirm, setDeleteConfirm] = useState<any>(null)
   const [custQuery, setCustQuery] = useState('')
+  // الخدمات بتتقرا من جدول الأسعار نفسه، فأي خدمة جديدة بتظهر لوحدها
+  const [serviceTypes, setServiceTypes] = useState<string[]>([])
 
   function toggleCustomer(id: string) {
     setForm(f => ({
@@ -72,24 +91,29 @@ export default function PromotionsPage() {
   useEffect(() => { loadData() }, [])
 
   async function loadData() {
-    const [{ data: promos }, { data: custs }] = await Promise.all([
+    const [{ data: promos }, { data: custs }, { data: svc }] = await Promise.all([
       supabase.from('promotions')
         .select('*, customer:users!promotions_customer_id_fkey(name, phone, customer_code)')
         .order('created_at', { ascending: false }),
       supabase.from('users').select('id, name, phone, customer_code')
         .eq('role', 'customer').order('name'),
+      supabase.from('prices').select('service_type').eq('is_active', true),
     ])
     setRows(promos ?? [])
     setCustomers(custs ?? [])
+    setServiceTypes([...new Set((svc ?? []).map((p: any) => p.service_type as string))].sort())
     setLoading(false)
   }
 
   function buildPayload() {
+    const perService = form.type === 'per_service'
     return {
       name: form.name.trim(),
       type: form.type,
-      value: Number(form.value),
-      max_discount: form.type === 'percentage' && form.max_discount ? Number(form.max_discount) : null,
+      // حملة بالخدمة النسب بتاعتها جوه rates، فالقيمة صفر
+      value: perService ? 0 : Number(form.value),
+      rates: perService ? cleanRates(form.rates) : null,
+      max_discount: form.type !== 'fixed' && form.max_discount ? Number(form.max_discount) : null,
       scope: form.scope,
       customer_id: null,
       customer_ids: form.scope === 'customer' ? form.customer_ids : null,
@@ -100,8 +124,14 @@ export default function PromotionsPage() {
 
   function validate() {
     if (!form.name.trim()) { toast('اكتب اسم الحملة — ده اللي العميل هيشوفه', 'error'); return false }
-    if (!(Number(form.value) > 0)) { toast('قيمة الخصم لازم تكون أكبر من صفر', 'error'); return false }
-    if (form.type === 'percentage' && Number(form.value) > 100) { toast('النسبة مينفعش تزيد عن 100%', 'error'); return false }
+    if (form.type === 'per_service') {
+      const r = cleanRates(form.rates)
+      if (Object.keys(r).length === 0) { toast('حط نسبة على خدمة واحدة على الأقل', 'error'); return false }
+      if (Object.values(r).some(v => v > 100)) { toast('النسبة مينفعش تزيد عن 100%', 'error'); return false }
+    } else {
+      if (!(Number(form.value) > 0)) { toast('قيمة الخصم لازم تكون أكبر من صفر', 'error'); return false }
+      if (form.type === 'percentage' && Number(form.value) > 100) { toast('النسبة مينفعش تزيد عن 100%', 'error'); return false }
+    }
     if (form.scope === 'customer' && form.customer_ids.length === 0) { toast('اختار عميل واحد على الأقل', 'error'); return false }
     if (new Date(form.ends_at) <= new Date(form.starts_at)) { toast('تاريخ النهاية لازم يكون بعد البداية', 'error'); return false }
     return true
@@ -146,6 +176,7 @@ export default function PromotionsPage() {
       max_discount: item.max_discount ? Number(item.max_discount) : null,
       scope: item.scope,
       customer_ids: item.customer_ids ?? (item.customer_id ? [item.customer_id] : []),
+      rates: (item.rates ?? {}) as Record<string, number>,
       starts_at: localInput(new Date(item.starts_at)),
       ends_at: localInput(new Date(item.ends_at)),
     })
@@ -170,7 +201,10 @@ export default function PromotionsPage() {
       <div>
         <div className="font-semibold">{r.name}</div>
         <div className="text-[11px] text-slate-400">
-          {r.type === 'percentage' ? `${Number(r.value)}%` : `${Number(r.value)} ج.م`}
+          {r.type === 'per_service'
+            ? Object.entries((r.rates ?? {}) as Record<string, number>)
+                .map(([k, v]) => `${svcLabel(k)} ${Number(v)}%`).join(' · ')
+            : r.type === 'percentage' ? `${Number(r.value)}%` : `${Number(r.value)} ج.م`}
           {r.max_discount ? ` — بحد أقصى ${Number(r.max_discount)} ج.م` : ''}
         </div>
       </div>
@@ -225,26 +259,64 @@ export default function PromotionsPage() {
         <p className="text-[11px] text-slate-400 mt-1">ده الاسم اللي هيظهر للعميل في الفاتورة وللسائق.</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className={form.type === 'per_service' ? '' : 'grid grid-cols-2 gap-3'}>
         <div>
           <label className="block text-sm font-medium mb-1">نوع الخصم</label>
-          <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value as any })}
+          <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value as PromoType })}
             className="w-full border rounded-xl px-3 py-2 text-sm">
-            <option value="percentage">نسبة %</option>
+            <option value="percentage">نسبة موحّدة %</option>
             <option value="fixed">مبلغ ثابت</option>
+            <option value="per_service">خصم لكل خدمة</option>
           </select>
         </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">
-            {form.type === 'percentage' ? 'النسبة (%)' : 'المبلغ (ج.م)'}
-          </label>
-          <input type="number" min={1} value={form.value}
-            onChange={e => setForm({ ...form, value: Number(e.target.value) })}
-            className="w-full border rounded-xl px-3 py-2 text-sm" />
-        </div>
+        {form.type !== 'per_service' && (
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              {form.type === 'percentage' ? 'النسبة (%)' : 'المبلغ (ج.م)'}
+            </label>
+            <input type="number" min={1} value={form.value}
+              onChange={e => setForm({ ...form, value: Number(e.target.value) })}
+              className="w-full border rounded-xl px-3 py-2 text-sm" />
+          </div>
+        )}
       </div>
 
-      {form.type === 'percentage' && (
+      {form.type === 'per_service' && (
+        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/60">
+          <label className="block text-sm font-medium mb-1">النسبة لكل خدمة</label>
+          <p className="text-[11px] text-slate-400 mb-2">
+            سيب الخانة فاضية يعني مفيش خصم على الخدمة دي. الأوردر المختلط كل سطر بياخد نسبة خدمته.
+          </p>
+          <div className="space-y-1.5">
+            {serviceTypes.map(s => (
+              <div key={s} className="flex items-center gap-2">
+                <span className="flex-1 text-sm">{svcLabel(s)}</span>
+                <input type="number" min={1} max={100} inputMode="numeric"
+                  value={form.rates[s] ?? ''}
+                  onChange={e => {
+                    const next = { ...form.rates }
+                    if (e.target.value === '') delete next[s]
+                    else next[s] = Number(e.target.value)
+                    setForm({ ...form, rates: next })
+                  }}
+                  placeholder="—"
+                  className="w-20 border rounded-lg px-2 py-1.5 text-sm text-center" />
+                <span className="text-xs text-slate-400 w-4">%</span>
+              </div>
+            ))}
+            {serviceTypes.length === 0 && (
+              <p className="text-xs text-slate-400">مفيش خدمات ليها أسعار مفعّلة.</p>
+            )}
+          </div>
+          {Object.keys(cleanRates(form.rates)).length > 0 && (
+            <p className="text-[11px] text-emerald-600 mt-2">
+              {Object.entries(cleanRates(form.rates)).map(([k, v]) => `${svcLabel(k)} ${v}%`).join(' · ')}
+            </p>
+          )}
+        </div>
+      )}
+
+      {form.type !== 'fixed' && (
         <div>
           <label className="block text-sm font-medium mb-1">أقصى خصم (اختياري)</label>
           <input type="number" min={1} value={form.max_discount ?? ''}

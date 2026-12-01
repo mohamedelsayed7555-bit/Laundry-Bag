@@ -253,12 +253,20 @@ export default function CartScreen() {
   // anything, so the cart asks for it and shows the same figure the order will carry.
   // Subscriptions are outside promotions, which is why this skips them.
   const promoBase = useSubscription ? 0 : totalPrice
+  // A campaign can carry a different rate per service, so the server needs the
+  // lines themselves, not just a total. It prices them again on its side.
+  const promoItems = useMemo(
+    () => JSON.stringify(cart.map((i: any) => ({
+      name: i.name, service_type: i.service_type, quantity: i.quantity,
+    }))),
+    [cart],
+  )
   useEffect(() => {
     let alive = true
     if (!profile || promoBase <= 0) { setPromo(null); return }
     ;(async () => {
       try {
-        const { data } = await supabase.rpc('my_promotion', { p_items_total: promoBase })
+        const { data } = await supabase.rpc('my_promotion_items', { p_items: JSON.parse(promoItems) })
         if (!alive) return
         const d = Number((data as any)?.discount) || 0
         setPromo(d > 0 ? { discount: d, name: String((data as any)?.name ?? '') } : null)
@@ -267,7 +275,7 @@ export default function CartScreen() {
       }
     })()
     return () => { alive = false }
-  }, [profile, promoBase])
+  }, [profile, promoBase, promoItems])
 
   // Coupon and campaign never stack: the bigger one wins, exactly as place_order decides.
   const promoDiscount = promo?.discount ?? 0
