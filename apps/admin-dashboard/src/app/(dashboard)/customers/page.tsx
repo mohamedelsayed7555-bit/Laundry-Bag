@@ -32,13 +32,45 @@ export default function CustomersPage() {
   const { hasPermission } = useAuth()
   const PAGE_SIZE = 20
 
-  useEffect(() => { loadCustomers() }, [page])
+  // البحث بيروح للسيرفر، فبنستنى المستخدم يخلص كتابة
+  const [searchQ, setSearchQ] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => { setSearchQ(search); setPage(0) }, 350)
+    return () => clearTimeout(t)
+  }, [search])
+
+  // عدد اللي ترقّوا — بيتحسب على كل العملاء مش على الصفحة المعروضة
+  const [upgradedCount, setUpgradedCount] = useState(0)
+
+  const since30 = () => new Date(Date.now() - 30 * 86400000).toISOString()
+
+  useEffect(() => { loadCustomers() }, [page, searchQ, onlyUpgraded])
+
+  useEffect(() => {
+    ;(async () => {
+      const { count } = await supabase.from('users')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'customer').gte('tier_changed_at', since30())
+      setUpgradedCount(count ?? 0)
+    })()
+  }, [])
 
   async function loadCustomers() {
-    const { data, count } = await supabase.from('users')
+    let query = supabase.from('users')
       .select('id, name, phone, email, customer_code, tier, points, tier_changed_at, is_active, created_at, orders:orders!orders_customer_id_fkey(count)', { count: 'exact' })
       .eq('role', 'customer').order('created_at', { ascending: false })
-      .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+
+    if (onlyUpgraded) query = query.gte('tier_changed_at', since30())
+
+    // البحث على كل العملاء مش على الصفحة اللي قدامك
+    const term = searchQ.trim().replace(/[,()*%\\"']/g, '')
+    if (term) {
+      query = query.or(
+        `name.ilike.*${term}*,phone.ilike.*${term}*,customer_code.ilike.*${term}*`,
+      )
+    }
+
+    const { data, count } = await query.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
     setCustomers((data ?? []).map((c: any) => ({ ...c, orders_count: c.orders?.[0]?.count ?? 0 })))
     setTotalCount(count ?? 0)
     setLoading(false)
@@ -117,21 +149,8 @@ export default function CustomersPage() {
     } else { toast(result.error ?? 'حدث خطأ أثناء إصدار الكود', 'error') }
   }
 
-  const filtered = useMemo(() => customers.filter(c => {
-    if (onlyUpgraded) {
-      if (!c.tier_changed_at) return false
-      const days = (Date.now() - new Date(c.tier_changed_at).getTime()) / 86400000
-      if (days > 30) return false
-    }
-    if (!search) return true
-    const s = search.toLowerCase()
-    return c.name?.toLowerCase().includes(s) || c.phone?.includes(s) || c.customer_code?.toLowerCase().includes(s)
-  }), [customers, search, onlyUpgraded])
-
-  const upgradedCount = useMemo(() => customers.filter((c: any) => {
-    if (!c.tier_changed_at) return false
-    return (Date.now() - new Date(c.tier_changed_at).getTime()) / 86400000 <= 30
-  }).length, [customers])
+  // البحث وفلتر «ترقّوا مؤخراً» بقوا على السيرفر، فاللي راجع هو المطلوب بالظبط
+  const filtered = customers
 
   const tierVariant = (tier: string) => {
     const map: Record<string, 'success' | 'warning' | 'info' | 'purple'> = { bronze: 'warning', silver: 'info', gold: 'success', platinum: 'purple' }
@@ -217,7 +236,7 @@ export default function CustomersPage() {
             be thanked by hand. */}
         <button
           type="button"
-          onClick={() => setOnlyUpgraded(v => !v)}
+          onClick={() => { setOnlyUpgraded(v => !v); setPage(0) }}
           className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition-all ${
             onlyUpgraded
               ? 'border-primary-500/40 bg-primary-50 text-primary-700'
