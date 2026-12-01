@@ -38,7 +38,8 @@ export function normalizeAr(s: string): string {
 }
 
 const svcLabel = (s: string) => SERVICE_TYPE_LABELS[s as ServiceType] ?? s
-const MAX_ROWS = 60
+// سقف أمان لو القائمة كبرت جداً — القائمة الحالية أصغر منه بكتير فبتظهر كاملة
+const MAX_ROWS = 400
 
 export default function ItemPicker({ prices, value, onChange, placeholder }: Props) {
   const [open, setOpen] = useState(false)
@@ -147,6 +148,13 @@ export default function ItemPicker({ prices, value, onChange, placeholder }: Pro
             <p className="px-3 py-4 text-xs text-gray-400 text-center">مفيش نتائج لـ «{q}»</p>
           ) : (
             <>
+              {/* فوق وثابت: تحت القائمة محدش بيشوفه */}
+              <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-surface-border/60 px-3 py-1.5 text-[11px] text-gray-400">
+                {q
+                  ? `${total} نتيجة`
+                  : `${total} صنف وخدمة — اكتب للبحث أو انزل بالقائمة`}
+                {total > matches.length && ` · بيعرض أول ${matches.length}`}
+              </div>
               {matches.map((r, i) => (
                 <button
                   key={`${r.item_type}|${r.service_type}`}
@@ -163,11 +171,6 @@ export default function ItemPicker({ prices, value, onChange, placeholder }: Pro
                   </span>
                 </button>
               ))}
-              {total > matches.length && (
-                <p className="px-3 py-2 text-[11px] text-gray-400 text-center border-t border-surface-border/60">
-                  بيعرض {matches.length} من {total} — اكتب أكتر عشان تفلتر
-                </p>
-              )}
             </>
           )}
         </div>
