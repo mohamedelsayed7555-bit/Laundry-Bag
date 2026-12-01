@@ -25,6 +25,7 @@ import PermissionGate from '@/components/ui/PermissionGate'
 import { useAuth } from '@/lib/auth-context'
 import { isValidEgyptianPhone } from '@/lib/utils'
 import { ORDER_STATUS_LABELS, SERVICE_TYPE_LABELS } from '@cleano/shared-types'
+import ItemPicker from '@/components/ui/ItemPicker'
 import type { OrderStatus, ServiceType } from '@cleano/shared-types'
 
 const statusVariant: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'purple'> = {
@@ -79,10 +80,22 @@ export default function OrdersPage() {
   const PAGE_SIZE = 20
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // the realtime handler is registered once, so it must reach the CURRENT
+  // loadOrders - otherwise a refresh would silently drop the active filters
+  const loadRef = useRef<() => void>(() => {})
   const debouncedLoadOrders = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => loadOrders(), 2000)
+    debounceRef.current = setTimeout(() => loadRef.current(), 2000)
   }, [])
+
+  // البحث بيروح للسيرفر، فبنستنى المستخدم يخلص كتابة
+  const [searchQ, setSearchQ] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => { setSearchQ(search); setPage(0) }, 350)
+    return () => clearTimeout(t)
+  }, [search])
+
+  loadRef.current = loadOrders
 
   useEffect(() => {
     loadOrders()
@@ -101,7 +114,7 @@ export default function OrdersPage() {
     return () => { supabase.removeChannel(ch); if (debounceRef.current) clearTimeout(debounceRef.current) }
   }, [])
 
-  useEffect(() => { loadOrders(); setSelected(new Set()) }, [page, statusFilter, payFilter, typeFilter, datePreset, dateFrom, dateTo])
+  useEffect(() => { loadOrders(); setSelected(new Set()) }, [page, statusFilter, payFilter, typeFilter, datePreset, dateFrom, dateTo, searchQ, cancelledByFilter])
 
   function getDateRange(): { from: string | null; to: string | null } {
     const now = new Date()
@@ -127,6 +140,23 @@ export default function OrdersPage() {
     const { from, to } = getDateRange()
     if (from) query = query.gte('created_at', from)
     if (to) query = query.lte('created_at', to)
+
+    // «من ألغى» بيظهر لما الحالة ملغي أو مسترجع بس، فالشرط ده دايماً جوه الحالة دي.
+    // isdistinct بيمسك كمان الصفوف اللي cancelled_by فيها NULL (إلغاء تلقائي من الـhousekeeping)
+    if (cancelledByFilter === 'admin') query = query.eq('cancelled_by', 'admin')
+    else if (cancelledByFilter === 'customer') query = query.filter('cancelled_by', 'isdistinct', 'admin')
+
+    // البحث على كل الطلبات مش على الصفحة المعروضة بس.
+    // اسم العميل في جدول تاني، فبنجيب الـids الأول وبعدين ندوّر بيها
+    const term = searchQ.trim().replace(/[,()*%\\"']/g, '')
+    if (term) {
+      const { data: matchedCustomers } = await supabase.from('users')
+        .select('id').ilike('name', `%${term}%`).limit(300)
+      const ids = (matchedCustomers ?? []).map((c: any) => c.id)
+      const parts = [`order_number.ilike.*${term}*`]
+      if (ids.length) parts.push(`customer_id.in.(${ids.join(',')})`)
+      query = query.or(parts.join(','))
+    }
 
     query = query.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
 
@@ -289,8 +319,6 @@ export default function OrdersPage() {
 
   // Itemised order builder (dashboard-created orders): distinct item types, the services
   // priced for a chosen item, and the running totals.
-  const itemTypes = useMemo(() => [...new Set(prices.map(p => p.item_type))], [prices])
-  const servicesForItem = (itemType: string) => prices.filter(p => p.item_type === itemType)
   const orderSubtotal = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0)
   const orderCount = orderItems.reduce((sum, i) => sum + i.quantity, 0)
 
@@ -385,17 +413,8 @@ export default function OrdersPage() {
 
   const allStatuses = ['all', 'scheduled', 'pending', 'assigned', 'arrived', 'picked_up', 'processing', 'ready', 'delivering', 'delivered', 'cancelled', 'refunded']
   const totalPages = Math.ceil(totalCount / PAGE_SIZE)
-  const filtered = useMemo(() => orders.filter(o => {
-    if (search) {
-      const s = search.toLowerCase()
-      if (!o.order_number?.toLowerCase().includes(s) && !o.customer?.name?.toLowerCase().includes(s)) return false
-    }
-    if (cancelledByFilter !== 'all' && ['cancelled', 'refunded'].includes(o.status)) {
-      if (cancelledByFilter === 'admin' && o.cancelled_by !== 'admin') return false
-      if (cancelledByFilter === 'customer' && o.cancelled_by === 'admin') return false
-    }
-    return true
-  }), [orders, search, cancelledByFilter])
+  // البحث وفلتر «من ألغى» بقوا على السيرفر جوه loadOrders، فاللي راجع هو المطلوب بالظبط
+  const filtered = orders
 
   const columns = [
     { key: 'select', label: '', render: (item: any) => (
@@ -504,7 +523,7 @@ export default function OrdersPage() {
                 { key: 'admin' as const, label: 'من الأدمن' },
                 { key: 'customer' as const, label: 'من العميل' },
               ]).map(f => (
-                <button key={f.key} onClick={() => setCancelledByFilter(f.key)}
+                <button key={f.key} onClick={() => { setCancelledByFilter(f.key); setPage(0) }}
                   className={`px-2.5 py-1.5 rounded-lg text-[10px] font-medium transition-all ${cancelledByFilter === f.key ? 'bg-red-500 text-white' : 'bg-red-50 text-red-500 border border-red-200'}`}>
                   {f.label}
                 </button>
@@ -836,21 +855,13 @@ export default function OrdersPage() {
             )}
 
             <div className="space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[10px] text-gray-400 mb-1">نوع القطعة</label>
-                  <select value={pick.item_type} onChange={e => setPick({ ...pick, item_type: e.target.value, service_type: '' })} className={inputClass}>
-                    <option value="">اختر القطعة...</option>
-                    {itemTypes.map(it => <option key={it} value={it}>{it}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] text-gray-400 mb-1">نوع الخدمة</label>
-                  <select value={pick.service_type} onChange={e => setPick({ ...pick, service_type: e.target.value })} disabled={!pick.item_type} className={inputClass + ' disabled:opacity-50'}>
-                    <option value="">اختر الخدمة...</option>
-                    {servicesForItem(pick.item_type).map(p => <option key={p.service_type} value={p.service_type}>{(SERVICE_TYPE_LABELS[p.service_type as ServiceType] ?? p.service_type)} — {p.price} ج.م</option>)}
-                  </select>
-                </div>
+              <div>
+                <label className="block text-[10px] text-gray-400 mb-1">القطعة والخدمة</label>
+                <ItemPicker
+                  prices={prices}
+                  value={{ item_type: pick.item_type, service_type: pick.service_type }}
+                  onChange={v => setPick({ ...pick, item_type: v.item_type, service_type: v.service_type, len: '', wid: '' })}
+                />
               </div>
               {(() => {
                 const row = prices.find(p => p.item_type === pick.item_type && p.service_type === pick.service_type)
