@@ -70,6 +70,9 @@ export default function OrdersPage() {
   const [pick, setPick] = useState<{ item_type: string; service_type: string; quantity: number; len: string; wid: string }>({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
   const [page, setPage] = useState(0)
   const [totalCount, setTotalCount] = useState(0)
+  // خصم الحملة الشغالة على العميل ده بالسلة دي — السيرفر هو اللي بيحسبه،
+  // بنفس الدالة اللي بيتحسب بيها في التطبيق
+  const [autoPromo, setAutoPromo] = useState<{ discount: number; name: string; promotion_id: string | null } | null>(null)
   const [payFilter, setPayFilter] = useState('all')
   const [datePreset, setDatePreset] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all')
   const [dateFrom, setDateFrom] = useState('')
@@ -322,6 +325,29 @@ export default function OrdersPage() {
   const orderSubtotal = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0)
   const orderCount = orderItems.reduce((sum, i) => sum + i.quantity, 0)
 
+  // نفس حساب التطبيق بالحرف: السيرفر بيسعّر الأصناف من جديد وبيرجّع الخصم
+  const promoKey = JSON.stringify(orderItems.map(i => ({ name: i.name, service_type: i.service_type, quantity: i.quantity })))
+  useEffect(() => {
+    let alive = true
+    const items = JSON.parse(promoKey)
+    if (!form.customer_id || items.length === 0) { setAutoPromo(null); return }
+    ;(async () => {
+      try {
+        const { data, error } = await supabase.rpc('admin_promotion_items', {
+          p_customer_id: form.customer_id, p_items: items,
+        })
+        if (!alive) return
+        const d = Number((data as any)?.discount) || 0
+        setAutoPromo(!error && d > 0
+          ? { discount: d, name: String((data as any)?.name ?? ''), promotion_id: (data as any)?.promotion_id ?? null }
+          : null)
+      } catch {
+        if (alive) setAutoPromo(null)
+      }
+    })()
+    return () => { alive = false }
+  }, [form.customer_id, promoKey])
+
   function addPickToOrder() {
     if (!pick.item_type || !pick.service_type) { toast('اختر نوع القطعة ونوع الخدمة', 'error'); return }
     const row = prices.find(p => p.item_type === pick.item_type && p.service_type === pick.service_type)
@@ -374,8 +400,13 @@ export default function OrdersPage() {
     const subtotal = orderSubtotal
     const fee = isWalkin ? 0 : deliveryFeeSetting
     // الخصم على قيمة الخدمات بس — التوصيل بره، زي الحملات بالظبط
-    const discount = Math.min(Math.max(Number(form.discount) || 0, 0), subtotal)
-    if (discount > 0 && !form.discount_label.trim()) { toast('اكتب سبب الخصم', 'error'); return }
+    const manual = Math.max(Number(form.discount) || 0, 0)
+    if (manual > 0 && !form.discount_label.trim()) { toast('اكتب سبب الخصم', 'error'); return }
+    // خصم الحملة بيتطبق لوحده زي ما بيحصل في التطبيق، والخصم اليدوي فوقه
+    const promoDisc = autoPromo?.discount ?? 0
+    const discount = Math.min(promoDisc + manual, subtotal)
+    const label = [autoPromo?.name, manual > 0 ? form.discount_label.trim() : null]
+      .filter(Boolean).join(' + ') || null
 
     setSaving(true)
     const customerId = form.customer_id
@@ -396,7 +427,8 @@ export default function OrdersPage() {
         : {},
       subtotal, delivery_fee: fee,
       discount: discount || 0,
-      discount_label: discount > 0 ? form.discount_label.trim() : null,
+      discount_label: discount > 0 ? label : null,
+      promotion_id: promoDisc > 0 ? autoPromo?.promotion_id ?? null : null,
       total: Math.max(0, subtotal + fee - discount),
       delivery_location: pickedAddr
         ? { lat: Number(pickedAddr.lat), lng: Number(pickedAddr.lng), label: pickedAddr.label }
@@ -906,16 +938,31 @@ export default function OrdersPage() {
             {orderItems.length > 0 && (
               <div className="flex items-center justify-between pt-2 border-t border-surface-border/60 text-sm">
                 <span className="text-gray-500">{orderCount} قطعة{form.order_type === 'delivery' && deliveryFeeSetting > 0 ? ` + توصيل ${deliveryFeeSetting} ج.م` : ''}</span>
-                <span className="font-bold text-gray-800">الإجمالي: {(orderSubtotal + (form.order_type === 'delivery' ? deliveryFeeSetting : 0)).toFixed(2)} ج.م</span>
+                <span className="font-bold text-gray-800">
+                  الإجمالي: {Math.max(0, orderSubtotal
+                    + (form.order_type === 'delivery' ? deliveryFeeSetting : 0)
+                    - Math.min((autoPromo?.discount ?? 0) + Math.max(Number(form.discount) || 0, 0), orderSubtotal)
+                  ).toFixed(2)} ج.م
+                </span>
               </div>
             )}
           </div>
+          {/* الحملة بتتطبق لوحدها زي التطبيق بالظبط — السطر ده عشان الموظف يشوفها قبل ما يحفظ */}
+          {autoPromo && (
+            <div className="flex items-center justify-between border border-emerald-200 bg-emerald-50/60 rounded-xl px-3 py-2.5">
+              <span className="text-xs font-medium text-emerald-800">
+                🎉 {autoPromo.name}
+                <span className="text-[11px] text-emerald-600 font-normal"> — بيتطبق تلقائي</span>
+              </span>
+              <span className="text-sm font-bold text-emerald-700">−{autoPromo.discount.toFixed(2)} ج.م</span>
+            </div>
+          )}
           <div className="border border-surface-border rounded-xl p-3 space-y-2.5 bg-surface-muted/20">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-gray-500">خصم (اختياري)</label>
-              {Number(form.discount) > 0 && (
+              <label className="text-xs font-medium text-gray-500">خصم إضافي (اختياري)</label>
+              {(Number(form.discount) > 0 || (autoPromo?.discount ?? 0) > 0) && (
                 <span className="text-[11px] text-emerald-600 font-medium">
-                  المطلوب: {Math.max(0, orderSubtotal + (form.order_type === 'walkin' ? 0 : deliveryFeeSetting) - Math.min(Number(form.discount) || 0, orderSubtotal)).toFixed(2)} ج.م
+                  المطلوب: {Math.max(0, orderSubtotal + (form.order_type === 'walkin' ? 0 : deliveryFeeSetting) - Math.min((autoPromo?.discount ?? 0) + Math.max(Number(form.discount) || 0, 0), orderSubtotal)).toFixed(2)} ج.م
                 </span>
               )}
             </div>
