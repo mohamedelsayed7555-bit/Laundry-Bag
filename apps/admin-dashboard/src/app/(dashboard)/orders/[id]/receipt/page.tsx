@@ -287,11 +287,6 @@ export default function ReceiptPage() {
         .foot { text-align: center; margin-top: 2mm; font-size: 10px; }
         .thanks { font-weight: 700; font-size: 11.5px; margin: 1mm 0; }
 
-        /* دليل قص للطابعة اللي من غير قطّاعة */
-        .receipt.first::after {
-          content: "✂ — — — — — — — — — — — —";
-          display: block; text-align: center; font-size: 9px; margin-top: 3mm;
-        }
 
         .screen-only { display: flex; gap: 8px; justify-content: center; padding: 12px; }
         .btn {
@@ -299,7 +294,21 @@ export default function ReceiptPage() {
           padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
         }
         .btn.ghost { background: #e2e8f0; color: #0f172a; }
-        @media print { .screen-only { display: none !important; } }
+        @media print {
+          .screen-only { display: none !important; }
+
+          /* الفاتورة بتتعرض جوه شكل الداشبورد (شريط جانبي + هيدر فيه الجرس
+             وزرار الدارك مود). دول مالهمش لازمة على ورق حراري، وكانوا بياكلوا
+             أول سنتيمترين من كل فاتورة. بنخفيهم هنا، في صفحة الفاتورة لوحدها،
+             علشان مانلمسش اللاي أوت اللي كل الصفحات التانية شغالة عليه. */
+          aside, header { display: none !important; }
+
+          /* وبنشيل الهوامش اللي كانت بتفسح للشريط الجانبي، والارتفاع الأدنى
+             اللي كان بيمد الورقة من غير داعي. */
+          main { padding: 0 !important; }
+          body div { margin-right: 0 !important; margin-left: 0 !important; min-height: 0 !important; }
+          .receipt { margin: 0 auto !important; }
+        }
       `}</style>
     </>
   )
