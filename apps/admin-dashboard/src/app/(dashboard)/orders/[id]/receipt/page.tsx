@@ -179,14 +179,30 @@ export default function ReceiptPage() {
       </div>
 
 
-      {/* ───────── نسخة المحل: بدون أسعار، تمشي مع الشنطة ───────── */}
+      {/* ───────── نسخة المحل: نفس أرقام العميل، بتمشي مع الشنطة ───────── */}
       <div className="receipt">
         <Head copy="نسخة المحل" />
-        <Meta withPrices={false} />
+        <Meta withPrices />
         <div className="rule" />
-        <Lines withPrices={false} />
+        <Lines withPrices />
         <div className="rule" />
-        <div className="total"><span>عدد القطع</span><b>{order.items_count}</b></div>
+
+        <div className="kv"><span>إجمالي الخدمات</span><b>{money(order.subtotal)}</b></div>
+        {Number(order.discount) > 0 && (
+          <div className="kv disc">
+            <span>{order.discount_label || 'خصم'}</span>
+            <b>−{money(order.discount)}</b>
+          </div>
+        )}
+        {Number(order.delivery_fee) > 0 && (
+          <div className="kv"><span>توصيل</span><b>{money(order.delivery_fee)}</b></div>
+        )}
+        <div className="total"><span>المطلوب</span><b>{money(order.total)} ج.م</b></div>
+
+        <div className="kv"><span>الدفع</span>
+          <b>{PAY_LABEL[order.payment_method] ?? order.payment_method} — {PAID_LABEL[order.payment_status] ?? order.payment_status}</b>
+        </div>
+        <div className="kv"><span>عدد القطع</span><b>{order.items_count}</b></div>
         {order.gift_included && <div className="gift">🎁 هدية</div>}
         {order.notes && <div className="note box">{order.notes}</div>}
         <div className="foot"><div>{order.order_number}</div></div>

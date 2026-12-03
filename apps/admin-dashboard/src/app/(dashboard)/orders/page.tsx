@@ -18,6 +18,8 @@ import {
   Calendar,
   RotateCcw,
   Printer,
+  Pencil,
+  Trash2,
 } from 'lucide-react'
 import { PageSkeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
@@ -57,7 +59,7 @@ export default function OrdersPage() {
   const [customers, setCustomers] = useState<any[]>([])
   const [custAddresses, setCustAddresses] = useState<any[]>([])
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ customer_id: '', notes: '', order_type: 'delivery' as 'delivery' | 'walkin', walkin_name: '', walkin_phone: '', discount: 0, discount_label: '', address_id: '' })
+  const [form, setForm] = useState({ customer_id: '', notes: '', order_type: 'delivery' as 'delivery' | 'walkin', walkin_name: '', walkin_phone: '', discount: 0, discount_kind: 'amount' as 'amount' | 'percent', discount_label: '', address_id: '' })
   const [messages, setMessages] = useState<any[]>([])
   const [msgsLoading, setMsgsLoading] = useState(false)
   const [cancelModal, setCancelModal] = useState<{ id: string; orderNumber: string } | null>(null)
@@ -74,6 +76,11 @@ export default function OrdersPage() {
   // خصم الحملة الشغالة على العميل ده بالسلة دي — السيرفر هو اللي بيحسبه،
   // بنفس الدالة اللي بيتحسب بيها في التطبيق
   const [autoPromo, setAutoPromo] = useState<{ discount: number; name: string; promotion_id: string | null } | null>(null)
+  // لو الموظف غيّر خصم الحملة لطلب معيّن. null = سايبه زي ما السيرفر حسبه.
+  const [promoOverride, setPromoOverride] = useState<string | null>(null)
+  // تعديل قطع طلب قائم — مسموح لحد قبل «جاري المعالجة»، والسيرفر بيفرض نفس الشرط
+  const [itemsEdit, setItemsEdit] = useState<{ order: any; items: any[] } | null>(null)
+  const [savingItems, setSavingItems] = useState(false)
   const [payFilter, setPayFilter] = useState('all')
   const [datePreset, setDatePreset] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all')
   const [dateFrom, setDateFrom] = useState('')
@@ -172,11 +179,10 @@ export default function OrdersPage() {
 
   async function loadAddresses(customerId: string) {
     if (!customerId) { setCustAddresses([]); return }
-    const { data } = await supabase.from('addresses')
-      .select('id, label, lat, lng, building, floor, apartment, landmark, is_default')
-      .eq('user_id', customerId)
-      .order('is_default', { ascending: false })
-    setCustAddresses(data ?? [])
+    // سياسة الجدول بتسمح للعميل نفسه بس (user_id = auth.uid())، فالقراءة
+    // المباشرة بترجّع فاضي للموظف. الدالة دي بصلاحية أدمن ومقفولة على is_staff.
+    const { data } = await supabase.rpc('admin_list_addresses', { p_user_id: customerId })
+    setCustAddresses(Array.isArray(data) ? data : [])
   }
 
   useEffect(() => { loadAddresses(form.customer_id) }, [form.customer_id])
@@ -280,6 +286,57 @@ export default function OrdersPage() {
     setMsgsLoading(false)
   }
 
+  function openItemsEdit(order: any) {
+    setItemsEdit({
+      order,
+      items: (Array.isArray(order.items) ? order.items : []).map((i: any) => ({ ...i })),
+    })
+  }
+
+  async function saveItemsEdit() {
+    if (!itemsEdit) return
+    const { order, items } = itemsEdit
+    if (items.length === 0) { toast('الطلب لازم يفضل فيه قطعة على الأقل', 'error'); return }
+
+    const before = Number(order.total) || 0
+    const after = items.reduce((s, i) => s + i.price * i.quantity, 0)
+      + (Number(order.delivery_fee) || 0)
+    // قفزة كبيرة غالبًا غلطة في العدد — نسأل قبل ما نحفظ
+    const jump = after - before
+    if (jump > 200 && jump > before * 0.5) {
+      const ok = window.confirm(
+        `الإجمالي كان ${before.toFixed(2)} وهيبقى حوالي ${after.toFixed(2)} — زيادة ${jump.toFixed(2)} ج.م.\n` +
+        `(الرقم النهائي هيتحسب على السيرفر بعد الخصم.)\n\nتأكيد؟`)
+      if (!ok) return
+    }
+
+    setSavingItems(true)
+    const { data, error } = await supabase.rpc('edit_order_items_v2', {
+      p_order_id: order.id,
+      p_items: items.map(i => ({
+        name: i.name, service_type: i.service_type, quantity: i.quantity,
+        ...(i.size ? { size: i.size } : {}),
+      })),
+      p_as_staff: true,
+    })
+    setSavingItems(false)
+
+    if (error) {
+      const m = error.message || ''
+      toast(
+        /cannot_edit/.test(m) ? 'الطلب دخل مرحلة مش مسموح فيها بالتعديل'
+        : /min_items:(\d+)/.test(m) ? `الحد الأدنى ${m.match(/min_items:(\d+)/)![1]} قطع`
+        : /unknown_item/.test(m) ? 'فيه صنف مش موجود في الأسعار'
+        : 'حصل خطأ أثناء التعديل', 'error')
+      return
+    }
+    const r = data as any
+    setItemsEdit(null)
+    setDetail(null)
+    loadOrders()
+    toast(`تم التعديل — ${r.items_count} قطعة، الإجمالي ${Number(r.total).toFixed(2)} ج.م`)
+  }
+
   function openDetail(order: any) {
     setDetail(order)
     loadMessages(order.id)
@@ -327,7 +384,26 @@ export default function OrdersPage() {
   const orderCount = orderItems.reduce((sum, i) => sum + i.quantity, 0)
 
   // نفس حساب التطبيق بالحرف: السيرفر بيسعّر الأصناف من جديد وبيرجّع الخصم
+  // الخصم اليدوي: مبلغ زي ما هو، أو نسبة من قيمة الخدمات (التوصيل بره زي الحملات).
+  // المحفوظ في الطلب مبلغ دايمًا — النسبة طريقة إدخال مش طريقة تخزين.
+  const manualDiscount = (() => {
+    const v = Math.max(Number(form.discount) || 0, 0)
+    if (v <= 0) return 0
+    const amount = form.discount_kind === 'percent' ? (orderSubtotal * Math.min(v, 100)) / 100 : v
+    return Math.round(Math.min(amount, orderSubtotal) * 100) / 100
+  })()
+
   const promoKey = JSON.stringify(orderItems.map(i => ({ name: i.name, service_type: i.service_type, quantity: i.quantity })))
+
+  // خصم الحملة اللي هيتحفظ فعلاً: اللي السيرفر حسبه، أو اللي الموظف كتبه بدله.
+  const promoAuto = autoPromo?.discount ?? 0
+  const promoFinal = (() => {
+    if (promoOverride === null) return promoAuto
+    const v = Number(promoOverride)
+    if (!Number.isFinite(v) || v < 0) return 0
+    return Math.round(Math.min(v, orderSubtotal) * 100) / 100
+  })()
+  const promoEdited = promoOverride !== null && promoFinal !== promoAuto
   useEffect(() => {
     let alive = true
     const items = JSON.parse(promoKey)
@@ -342,6 +418,8 @@ export default function OrdersPage() {
         setAutoPromo(!error && d > 0
           ? { discount: d, name: String((data as any)?.name ?? ''), promotion_id: (data as any)?.promotion_id ?? null }
           : null)
+        // السلة أو العميل اتغيروا، فالرقم المعدّل القديم مابقاش يخص الطلب ده
+        setPromoOverride(null)
       } catch {
         if (alive) setAutoPromo(null)
       }
@@ -401,13 +479,24 @@ export default function OrdersPage() {
     const subtotal = orderSubtotal
     const fee = isWalkin ? 0 : deliveryFeeSetting
     // الخصم على قيمة الخدمات بس — التوصيل بره، زي الحملات بالظبط
-    const manual = Math.max(Number(form.discount) || 0, 0)
+    const manual = manualDiscount
     if (manual > 0 && !form.discount_label.trim()) { toast('اكتب سبب الخصم', 'error'); return }
     // خصم الحملة بيتطبق لوحده زي ما بيحصل في التطبيق، والخصم اليدوي فوقه
-    const promoDisc = autoPromo?.discount ?? 0
+    const promoDisc = promoFinal
     const discount = Math.min(promoDisc + manual, subtotal)
-    const label = [autoPromo?.name, manual > 0 ? form.discount_label.trim() : null]
-      .filter(Boolean).join(' + ') || null
+    // النسبة بتتسجّل في السبب عشان تفضل معروفة بعد الحفظ
+    const manualLabel = manual > 0
+      ? form.discount_kind === 'percent'
+        ? `${form.discount_label.trim()} (${Number(form.discount)}%)`
+        : form.discount_label.trim()
+      : null
+    // لو الموظف غيّر خصم الحملة، الرقمين يفضلوا مكتوبين عشان المالية تعرف
+    const promoLabel = promoDisc > 0 && autoPromo
+      ? promoEdited
+        ? `${autoPromo.name} (معدّل: ${promoAuto.toFixed(2)} ← ${promoDisc.toFixed(2)})`
+        : autoPromo.name
+      : null
+    const label = [promoLabel, manualLabel].filter(Boolean).join(' + ') || null
 
     setSaving(true)
     const customerId = form.customer_id
@@ -437,13 +526,24 @@ export default function OrdersPage() {
     })
     setSaving(false)
     if (!error) {
+      // تغيير خصم حملة لطلب بعينه قرار بيتسجّل: مين عمله وإيه الرقمين
+      if (promoEdited) {
+        logAuditClient('override_campaign_discount', 'order', customerId, {
+          customer_id: customerId, campaign: autoPromo?.name ?? null,
+          computed: promoAuto, applied: promoDisc, subtotal,
+        })
+      }
       setShowAdd(false)
-      setForm({ customer_id: '', notes: '', order_type: 'delivery', walkin_name: '', walkin_phone: '', discount: 0, discount_label: '', address_id: '' })
+      setForm({ customer_id: '', notes: '', order_type: 'delivery', walkin_name: '', walkin_phone: '', discount: 0, discount_kind: 'amount', discount_label: '', address_id: '' })
       setOrderItems([]); setPick({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
+      setPromoOverride(null)
       loadOrders(); toast(isWalkin ? 'تم إضافة طلب من المحل' : 'تم إضافة الطلب')
     } else { console.error('Order insert error:', error); toast('حدث خطأ', 'error') }
   }
 
+  // الحالات اللي الموظف يقدر يعدّل القطع فيها — مطابقة للي في edit_order_items_v2،
+  // والسيرفر هو اللي بيفرضها فعليًا
+  const EDITABLE_STATUSES = ['scheduled', 'pending', 'assigned', 'arrived', 'picked_up']
   const allStatuses = ['all', 'scheduled', 'pending', 'assigned', 'arrived', 'picked_up', 'processing', 'ready', 'delivering', 'delivered', 'cancelled', 'refunded']
   const totalPages = Math.ceil(totalCount / PAGE_SIZE)
   // البحث وفلتر «من ألغى» بقوا على السيرفر جوه loadOrders، فاللي راجع هو المطلوب بالظبط
@@ -690,7 +790,21 @@ export default function OrdersPage() {
 
             {Array.isArray(detail.items) && detail.items.length > 0 && (
               <div className="bg-surface-muted/30 rounded-xl p-3 border border-surface-border/60">
-                <p className="text-[10px] text-gray-400 mb-2 font-medium">القطع ({detail.items.length})</p>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[10px] text-gray-400 font-medium">القطع ({detail.items.length})</p>
+                  {EDITABLE_STATUSES.includes(detail.status) ? (
+                    <PermissionGate permission="orders.edit">
+                      <button onClick={() => openItemsEdit(detail)}
+                        className="text-[11px] text-blue-600 hover:underline font-medium flex items-center gap-1">
+                        <Pencil size={11} /> عدّل القطع
+                      </button>
+                    </PermissionGate>
+                  ) : (
+                    <span className="text-[10px] text-gray-400">
+                      مقفول — الطلب دخل {ORDER_STATUS_LABELS[detail.status as OrderStatus] ?? detail.status}
+                    </span>
+                  )}
+                </div>
                 <div className="space-y-1.5">
                   {detail.items.map((item: any, i: number) => (
                     <div key={i} className="flex items-center justify-between text-sm">
@@ -829,6 +943,97 @@ export default function OrdersPage() {
         )}
       </Modal>
 
+      {/* تعديل قطع طلب قائم. السعر النهائي والخصم بيتحسبوا على السيرفر —
+          اللي هنا تقدير بيبان للموظف قبل ما يأكد. */}
+      <Modal open={!!itemsEdit} onClose={() => setItemsEdit(null)}
+        title={`تعديل قطع الطلب ${itemsEdit?.order?.order_number ?? ''}`}>
+        {itemsEdit && (() => {
+          const newSub = itemsEdit.items.reduce((s, i) => s + i.price * i.quantity, 0)
+          const fee = Number(itemsEdit.order.delivery_fee) || 0
+          const oldSub = Number(itemsEdit.order.subtotal) || 0
+          const oldTotal = Number(itemsEdit.order.total) || 0
+          const count = itemsEdit.items.reduce((s, i) => s + i.quantity, 0)
+          const setQty = (idx: number, q: number) => setItemsEdit(st => st && ({
+            ...st, items: st.items.map((it, i) => i === idx ? { ...it, quantity: Math.max(1, q) } : it),
+          }))
+          return (
+            <div className="space-y-3">
+              <div className="space-y-1.5 max-h-64 overflow-auto">
+                {itemsEdit.items.map((it, i) => (
+                  <div key={i} className="flex items-center gap-2 border border-surface-border rounded-xl px-2.5 py-2">
+                    <span className="flex-1 min-w-0">
+                      <span className="text-sm font-medium block truncate">{it.name}</span>
+                      <span className="text-[10px] text-gray-400">
+                        {SERVICE_TYPE_LABELS[it.service_type as ServiceType] ?? it.service_type}
+                        {' · '}{it.price} ج.م
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button type="button" onClick={() => setQty(i, it.quantity - 1)}
+                        className="w-7 h-7 rounded-lg bg-surface-muted text-gray-600 font-bold">−</button>
+                      <span className="w-8 text-center text-sm font-semibold">{it.quantity}</span>
+                      <button type="button" onClick={() => setQty(i, it.quantity + 1)}
+                        className="w-7 h-7 rounded-lg bg-surface-muted text-gray-600 font-bold">+</button>
+                    </div>
+                    <span className="w-20 text-left text-sm font-semibold shrink-0">
+                      {(it.price * it.quantity).toFixed(2)}
+                    </span>
+                    <button type="button" title="شيل الصنف"
+                      onClick={() => setItemsEdit(st => st && ({ ...st, items: st.items.filter((_, j) => j !== i) }))}
+                      className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg shrink-0">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-[10px] text-gray-400 mb-1">أضف صنف</label>
+                <ItemPicker prices={prices} value={{ item_type: '', service_type: '' }}
+                  onChange={v => {
+                    if (!v.item_type || !v.service_type) return
+                    const row = prices.find(p => p.item_type === v.item_type && p.service_type === v.service_type)
+                    if (!row) return
+                    setItemsEdit(st => {
+                      if (!st) return st
+                      const at = st.items.findIndex(x => x.name === v.item_type && x.service_type === v.service_type && !x.size)
+                      if (at >= 0) return { ...st, items: st.items.map((x, j) => j === at ? { ...x, quantity: x.quantity + 1 } : x) }
+                      return { ...st, items: [...st.items, { name: v.item_type, service_type: v.service_type, quantity: 1, price: row.price }] }
+                    })
+                  }} />
+              </div>
+
+              <div className="border border-surface-border rounded-xl p-3 text-sm space-y-1 bg-surface-muted/20">
+                <div className="flex justify-between text-gray-500">
+                  <span>الخدمات</span>
+                  <span>{oldSub.toFixed(2)} ← <b className="text-gray-800">{newSub.toFixed(2)}</b></span>
+                </div>
+                <div className="flex justify-between text-gray-500">
+                  <span>عدد القطع</span>
+                  <span>{itemsEdit.order.items_count} ← <b className="text-gray-800">{count}</b></span>
+                </div>
+                {fee > 0 && (
+                  <div className="flex justify-between text-gray-500"><span>توصيل</span><span>{fee.toFixed(2)}</span></div>
+                )}
+                <p className="text-[10px] text-gray-400 pt-1">
+                  الخصم هيتحسب من جديد على السيرفر وهيتطبق على القطع الجديدة كمان.
+                  الإجمالي قبل الخصم: <b>{(newSub + fee).toFixed(2)}</b> — كان {oldTotal.toFixed(2)}
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setItemsEdit(null)}
+                  className="flex-1 border border-surface-border rounded-xl py-2.5 text-sm">إلغاء</button>
+                <button type="button" onClick={saveItemsEdit} disabled={savingItems}
+                  className="flex-1 bg-navy-900 text-white rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50">
+                  {savingItems ? 'جاري الحفظ…' : 'احفظ التعديل'}
+                </button>
+              </div>
+            </div>
+          )
+        })()}
+      </Modal>
+
       <Modal open={showAdd} onClose={() => setShowAdd(false)} title="طلب جديد">
         <form onSubmit={handleAddOrder} className="space-y-4">
           <div>
@@ -951,7 +1156,7 @@ export default function OrdersPage() {
                 <span className="font-bold text-gray-800">
                   الإجمالي: {Math.max(0, orderSubtotal
                     + (form.order_type === 'delivery' ? deliveryFeeSetting : 0)
-                    - Math.min((autoPromo?.discount ?? 0) + Math.max(Number(form.discount) || 0, 0), orderSubtotal)
+                    - Math.min(promoFinal + manualDiscount, orderSubtotal)
                   ).toFixed(2)} ج.م
                 </span>
               </div>
@@ -959,31 +1164,72 @@ export default function OrdersPage() {
           </div>
           {/* الحملة بتتطبق لوحدها زي التطبيق بالظبط — السطر ده عشان الموظف يشوفها قبل ما يحفظ */}
           {autoPromo && (
-            <div className="flex items-center justify-between border border-emerald-200 bg-emerald-50/60 rounded-xl px-3 py-2.5">
-              <span className="text-xs font-medium text-emerald-800">
-                🎉 {autoPromo.name}
-                <span className="text-[11px] text-emerald-600 font-normal"> — بيتطبق تلقائي</span>
-              </span>
-              <span className="text-sm font-bold text-emerald-700">−{autoPromo.discount.toFixed(2)} ج.م</span>
+            <div className={`border rounded-xl px-3 py-2.5 ${promoEdited
+              ? 'border-amber-300 bg-amber-50/70' : 'border-emerald-200 bg-emerald-50/60'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-medium ${promoEdited ? 'text-amber-900' : 'text-emerald-800'}`}>
+                  🎉 {autoPromo.name}
+                  <span className="text-[11px] font-normal opacity-80">
+                    {promoEdited ? ' — معدّل يدويًا' : ' — بيتطبق تلقائي'}
+                  </span>
+                </span>
+                <span className="flex items-center gap-1 shrink-0">
+                  <span className="text-xs text-gray-500">−</span>
+                  <input type="number" min={0} max={orderSubtotal} dir="ltr"
+                    value={promoOverride ?? promoAuto.toFixed(2)}
+                    onChange={e => setPromoOverride(e.target.value)}
+                    className={`w-24 border rounded-lg px-2 py-1 text-sm font-bold text-left ${
+                      promoEdited ? 'border-amber-300 bg-white text-amber-800'
+                                  : 'border-emerald-200 bg-white text-emerald-700'}`} />
+                  <span className="text-xs text-gray-500">ج.م</span>
+                </span>
+              </div>
+              {promoEdited && (
+                <p className="text-[11px] text-amber-800 mt-1.5">
+                  المحسوب تلقائي <b>{promoAuto.toFixed(2)}</b> — هيتسجّل الرقمين على الطلب
+                  <button type="button" onClick={() => setPromoOverride(null)}
+                    className="mr-2 underline hover:no-underline">رجّع الأصلي</button>
+                </p>
+              )}
             </div>
           )}
           <div className="border border-surface-border rounded-xl p-3 space-y-2.5 bg-surface-muted/20">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-gray-500">خصم إضافي (اختياري)</label>
-              {(Number(form.discount) > 0 || (autoPromo?.discount ?? 0) > 0) && (
+              {(manualDiscount > 0 || promoFinal > 0) && (
                 <span className="text-[11px] text-emerald-600 font-medium">
-                  المطلوب: {Math.max(0, orderSubtotal + (form.order_type === 'walkin' ? 0 : deliveryFeeSetting) - Math.min((autoPromo?.discount ?? 0) + Math.max(Number(form.discount) || 0, 0), orderSubtotal)).toFixed(2)} ج.م
+                  المطلوب: {Math.max(0, orderSubtotal + (form.order_type === 'walkin' ? 0 : deliveryFeeSetting) - Math.min(promoFinal + manualDiscount, orderSubtotal)).toFixed(2)} ج.م
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" min={0} max={orderSubtotal} value={form.discount || ''}
+            <div className="flex gap-2">
+              {/* مبلغ أو نسبة — المحفوظ مبلغ في الحالتين */}
+              <div className="flex rounded-xl border border-surface-border overflow-hidden shrink-0">
+                {([['amount', 'ج.م'], ['percent', '%']] as const).map(([k, lbl]) => (
+                  <button key={k} type="button"
+                    onClick={() => setForm({ ...form, discount_kind: k })}
+                    className={`px-3 text-xs font-semibold transition-colors ${
+                      form.discount_kind === k
+                        ? 'bg-navy-900 text-white'
+                        : 'bg-white text-gray-500 hover:bg-surface-muted'}`}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <input type="number" min={0} max={form.discount_kind === 'percent' ? 100 : orderSubtotal}
+                value={form.discount || ''}
                 onChange={e => setForm({ ...form, discount: Number(e.target.value) || 0 })}
-                className={inputClass} placeholder="المبلغ بالجنيه" dir="ltr" />
+                className={inputClass + ' w-28'} dir="ltr"
+                placeholder={form.discount_kind === 'percent' ? 'النسبة' : 'المبلغ'} />
               <input type="text" value={form.discount_label}
                 onChange={e => setForm({ ...form, discount_label: e.target.value })}
-                className={inputClass} placeholder="السبب — مثال: خصم خاص" />
+                className={inputClass + ' flex-1'} placeholder="السبب — مثال: خصم خاص" />
             </div>
+            {form.discount_kind === 'percent' && manualDiscount > 0 && (
+              <p className="text-[11px] text-navy-700 font-medium">
+                {Number(form.discount)}% من {orderSubtotal.toFixed(2)} = <b>{manualDiscount.toFixed(2)} ج.م</b>
+              </p>
+            )}
             <p className="text-[10px] text-gray-400 leading-relaxed">
               الخصم على قيمة الخدمات بس — رسوم التوصيل مش داخلة. السبب بيظهر للعميل وللسائق.
             </p>
