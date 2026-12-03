@@ -17,6 +17,7 @@ import {
   CheckSquare,
   Calendar,
   RotateCcw,
+  Printer,
 } from 'lucide-react'
 import { PageSkeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
@@ -499,11 +500,20 @@ export default function OrdersPage() {
     ) : <span className="text-gray-300 text-xs">فوري</span> },
     { key: 'status', label: 'الحالة', render: (item: any) => <Badge variant={statusVariant[item.status] ?? 'neutral'}>{ORDER_STATUS_LABELS[item.status as OrderStatus] ?? item.status}</Badge> },
     { key: 'actions', label: '', render: (item: any) => (
-      <Tooltip content="عرض التفاصيل">
-        <button onClick={() => openDetail(item)} className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors">
-          <Eye size={15} className="text-gray-400 hover:text-gray-600" />
-        </button>
-      </Tooltip>
+      <div className="flex items-center gap-0.5">
+        <Tooltip content="عرض التفاصيل">
+          <button onClick={() => openDetail(item)} className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors">
+            <Eye size={15} className="text-gray-400 hover:text-gray-600" />
+          </button>
+        </Tooltip>
+        {/* تفتح في تبويب لوحدها عشان الطباعة ما تاخدش الجدول معاها */}
+        <Tooltip content="طباعة الفاتورة">
+          <button onClick={() => window.open(`/orders/${item.id}/receipt`, '_blank')}
+            className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors">
+            <Printer size={15} className="text-gray-400 hover:text-gray-600" />
+          </button>
+        </Tooltip>
+      </div>
     )},
   ]
 

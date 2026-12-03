@@ -1,0 +1,251 @@
+'use client'
+
+/**
+ * Receipt for a thermal printer, 80 mm roll.
+ *
+ * Windows renders the page as an image and sends that to the printer, so Arabic
+ * comes out shaped and right-to-left without the codepage work raw ESC/POS would
+ * need. Any 80 mm printer with a Windows driver prints it from the browser.
+ *
+ * Two copies come off one print: the customer's, then the shop's. The shop copy
+ * leaves out the prices - it is the ticket that travels with the bag, and the
+ * person sorting clothes has no business holding the customer's bill.
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import { useParams, useRouter } from 'next/navigation'
+import { supabase } from '@/lib/supabase'
+import { SERVICE_TYPE_LABELS, type ServiceType } from '@cleano/shared-types'
+
+const svc = (s: string) => SERVICE_TYPE_LABELS[s as ServiceType] ?? s
+const money = (n: number) => Number(n ?? 0).toFixed(2)
+
+const PAY_LABEL: Record<string, string> = {
+  cash: 'كاش', visa: 'فيزا', e_wallet: 'محفظة', wallet: 'محفظة', instapay: 'إنستا باي',
+}
+const PAID_LABEL: Record<string, string> = {
+  pending: 'غير مدفوع', confirmed: 'مدفوع', paid: 'مدفوع',
+  failed: 'فشل الدفع', refunded: 'مسترد',
+}
+
+export default function ReceiptPage() {
+  const { id } = useParams<{ id: string }>()
+  const router = useRouter()
+  const [order, setOrder] = useState<any>(null)
+  const [shop, setShop] = useState<{ name: string; phone: string }>({ name: 'Laundry Bag', phone: '' })
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    ;(async () => {
+      const [{ data: o, error: e }, { data: s }] = await Promise.all([
+        supabase.from('orders')
+          .select('order_number, created_at, status, items, items_count, subtotal, discount, discount_label, delivery_fee, total, payment_method, payment_status, notes, order_type, gift_included, customer:users!orders_customer_id_fkey(name, phone, customer_code), address:addresses(label, building, floor, apartment, landmark)')
+          .eq('id', id).single(),
+        supabase.from('settings').select('key, value').in('key', ['org_name', 'contact_info']),
+      ])
+      if (e || !o) { setError('مفيش طلب بالرقم ده'); return }
+      setOrder(o)
+      const raw = (k: string) => s?.find((r: any) => r.key === k)?.value
+      const contact = raw('contact_info') as any
+      setShop({
+        name: String(raw('org_name') ?? 'Laundry Bag').replace(/^"|"$/g, ''),
+        phone: String(contact?.phone ?? ''),
+      })
+    })()
+  }, [id])
+
+  // الطباعة تبدأ لوحدها أول ما الفاتورة تبقى جاهزة على الشاشة
+  useEffect(() => {
+    if (!order) return
+    const t = setTimeout(() => window.print(), 400)
+    return () => clearTimeout(t)
+  }, [order])
+
+  const when = useMemo(() => {
+    if (!order) return ''
+    return new Date(order.created_at).toLocaleString('ar-EG', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    })
+  }, [order])
+
+  if (error) {
+    return <div className="p-8 text-center text-sm text-rose-600">{error}</div>
+  }
+  if (!order) {
+    return <div className="p-8 text-center text-sm text-gray-400">جاري التحميل…</div>
+  }
+
+  const items: any[] = Array.isArray(order.items) ? order.items : []
+  const addr = order.address
+  const addrLine = [
+    addr?.building && `عمارة ${addr.building}`,
+    addr?.floor && `دور ${addr.floor}`,
+    addr?.apartment && `شقة ${addr.apartment}`,
+  ].filter(Boolean).join(' · ')
+
+  const Head = ({ copy }: { copy: string }) => (
+    <div className="head">
+      <div className="brand">{shop.name}</div>
+      <div className="sub">غسيل وكي من باب بيتك</div>
+      {shop.phone && <div className="sub">{shop.phone}</div>}
+      <div className="copy">{copy}</div>
+    </div>
+  )
+
+  const Meta = ({ withPrices }: { withPrices: boolean }) => (
+    <>
+      <div className="rowline"><b>طلب {order.order_number}</b><span>{when}</span></div>
+      <div className="rule" />
+      <div className="kv"><span>العميل</span><b>{order.customer?.name ?? '—'}</b></div>
+      <div className="kv"><span>الموبايل</span><b dir="ltr">{order.customer?.phone ?? '—'}</b></div>
+      {order.customer?.customer_code && (
+        <div className="kv"><span>الكود</span><b dir="ltr">{order.customer.customer_code}</b></div>
+      )}
+      {addr?.label && <div className="kv"><span>العنوان</span><b>{addr.label}</b></div>}
+      {addrLine && <div className="note">{addrLine}</div>}
+      {addr?.landmark && <div className="note">{addr.landmark}</div>}
+      {withPrices && (
+        <div className="kv"><span>الاستلام</span>
+          <b>{order.order_type === 'walkin' ? 'من المحل' : 'توصيل'}</b></div>
+      )}
+    </>
+  )
+
+  const Lines = ({ withPrices }: { withPrices: boolean }) => (
+    <table>
+      <thead>
+        <tr>
+          <th className="l">الصنف</th>
+          <th className="c">عدد</th>
+          {withPrices && <th className="r">الإجمالي</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it, i) => (
+          <tr key={i}>
+            <td className="l">
+              {it.name}
+              <small>{svc(it.service_type)}{it.size ? ` · ${it.size}` : ''}</small>
+            </td>
+            <td className="c">{it.quantity}</td>
+            {withPrices && <td className="r">{money(it.price * it.quantity)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+
+  return (
+    <>
+      {/* خارج styled-jsx عن قصد: @page لازم توصل للمتصفح زي ما هي */}
+      <style dangerouslySetInnerHTML={{ __html: '@page { size: 80mm auto; margin: 0; }' }} />
+      <div className="screen-only">
+        <button onClick={() => window.print()} className="btn">🖨️ اطبع</button>
+        <button onClick={() => router.back()} className="btn ghost">رجوع</button>
+      </div>
+
+      {/* ───────── نسخة العميل ───────── */}
+      <div className="receipt">
+        <Head copy="نسخة العميل" />
+        <Meta withPrices />
+        <div className="rule" />
+        <Lines withPrices />
+        <div className="rule" />
+
+        <div className="kv"><span>إجمالي الخدمات</span><b>{money(order.subtotal)}</b></div>
+        {Number(order.discount) > 0 && (
+          <div className="kv disc">
+            <span>{order.discount_label || 'خصم'}</span>
+            <b>−{money(order.discount)}</b>
+          </div>
+        )}
+        {Number(order.delivery_fee) > 0 && (
+          <div className="kv"><span>توصيل</span><b>{money(order.delivery_fee)}</b></div>
+        )}
+        <div className="total"><span>المطلوب</span><b>{money(order.total)} ج.م</b></div>
+
+        <div className="kv"><span>الدفع</span>
+          <b>{PAY_LABEL[order.payment_method] ?? order.payment_method} — {PAID_LABEL[order.payment_status] ?? order.payment_status}</b>
+        </div>
+        {order.gift_included && <div className="gift">🎁 معاه هدية مجانية</div>}
+        {order.notes && <div className="note box">{order.notes}</div>}
+
+        <div className="foot">
+          <div>عدد القطع: {order.items_count}</div>
+          <div className="thanks">شكرًا لثقتك 🤍</div>
+          {shop.phone && <div dir="ltr">{shop.phone}</div>}
+        </div>
+      </div>
+
+      <div className="cut">✂ — — — — — — — — — — — — — — —</div>
+
+      {/* ───────── نسخة المحل: بدون أسعار، تمشي مع الشنطة ───────── */}
+      <div className="receipt">
+        <Head copy="نسخة المحل" />
+        <Meta withPrices={false} />
+        <div className="rule" />
+        <Lines withPrices={false} />
+        <div className="rule" />
+        <div className="total"><span>عدد القطع</span><b>{order.items_count}</b></div>
+        {order.gift_included && <div className="gift">🎁 هدية</div>}
+        {order.notes && <div className="note box">{order.notes}</div>}
+        <div className="foot"><div>{order.order_number}</div></div>
+      </div>
+
+      <style jsx global>{`
+        html, body { background: #fff; }
+        body { margin: 0; }
+
+        .receipt {
+          width: 72mm; margin: 0 auto; padding: 3mm 0;
+          font-family: "Cairo", "Segoe UI", sans-serif;
+          color: #000; direction: rtl; font-size: 11.5px; line-height: 1.32;
+        }
+        .head { text-align: center; margin-bottom: 2mm; }
+        .brand { font-size: 17px; font-weight: 900; letter-spacing: -0.3px; }
+        .sub { font-size: 10.5px; }
+        .copy {
+          margin-top: 1.6mm; display: inline-block; border: 1px solid #000;
+          border-radius: 2mm; padding: 0.4mm 2.4mm; font-size: 10px; font-weight: 700;
+        }
+        .rule { border-top: 1px dashed #000; margin: 1.4mm 0; }
+        .rowline { display: flex; justify-content: space-between; font-size: 12px; }
+        .kv { display: flex; justify-content: space-between; gap: 3mm; }
+        .kv span { color: #000; }
+        .kv b { font-weight: 700; text-align: left; }
+        .kv.disc b { font-weight: 900; }
+        .note { font-size: 10px; margin-top: 0.6mm; }
+        .note.box { border: 1px solid #000; border-radius: 1.5mm; padding: 1.2mm 2mm; margin-top: 2mm; font-size: 10.5px; }
+        .gift { margin-top: 1.5mm; font-weight: 700; font-size: 11px; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th { font-size: 10px; font-weight: 700; border-bottom: 1px solid #000; padding-bottom: 0.8mm; }
+        td { padding: 0.7mm 0; vertical-align: top; font-size: 11.5px; }
+        tbody tr + tr td { border-top: 1px dotted #999; }
+        .l { text-align: right; }
+        .c { text-align: center; width: 9mm; }
+        .r { text-align: left; width: 18mm; font-weight: 700; }
+        td small { display: block; font-size: 9.5px; }
+
+        .total {
+          display: flex; justify-content: space-between; align-items: baseline;
+          border-top: 2px solid #000; border-bottom: 2px solid #000;
+          margin-top: 1.5mm; padding: 1.2mm 0; font-size: 14px; font-weight: 900;
+        }
+        .foot { text-align: center; margin-top: 2mm; font-size: 10px; }
+        .thanks { font-weight: 700; font-size: 11.5px; margin: 1mm 0; }
+
+        .cut { text-align: center; font-size: 10px; color: #000; margin: 1mm 0; }
+
+        .screen-only { display: flex; gap: 8px; justify-content: center; padding: 12px; }
+        .btn {
+          background: #0f172a; color: #fff; border: 0; border-radius: 10px;
+          padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
+        }
+        .btn.ghost { background: #e2e8f0; color: #0f172a; }
+        @media print { .screen-only { display: none !important; } }
+      `}</style>
+    </>
+  )
+}
