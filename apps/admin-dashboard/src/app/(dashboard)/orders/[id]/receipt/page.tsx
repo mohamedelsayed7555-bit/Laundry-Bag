@@ -7,9 +7,10 @@
  * comes out shaped and right-to-left without the codepage work raw ESC/POS would
  * need. Any 80 mm printer with a Windows driver prints it from the browser.
  *
- * Two copies come off one print: the customer's, then the shop's. The shop copy
- * leaves out the prices - it is the ticket that travels with the bag, and the
- * person sorting clothes has no business holding the customer's bill.
+ * Two copies print: the customer's, then the shop's - but as two separate print
+ * jobs, not one job of two pages. Measured on the Xprinter XP-80: a two-page job
+ * prints the first page whole and then, on the second, draws the rules and boxes
+ * and drops the text. The same shop copy sent on its own came out complete.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -34,6 +35,8 @@ export default function ReceiptPage() {
   const [order, setOrder] = useState<any>(null)
   const [shop, setShop] = useState<{ name: string; phone: string }>({ name: 'Laundry Bag', phone: '' })
   const [error, setError] = useState('')
+  // null = الاتنين على الشاشة. وقت الطباعة بنبعت نسخة واحدة في كل جوب.
+  const [printing, setPrinting] = useState<'customer' | 'shop' | null>(null)
 
   useEffect(() => {
     ;(async () => {
@@ -57,9 +60,30 @@ export default function ReceiptPage() {
   // الطباعة تبدأ لوحدها أول ما الفاتورة تبقى جاهزة على الشاشة
   useEffect(() => {
     if (!order) return
-    const t = setTimeout(() => window.print(), 400)
+    const t = setTimeout(() => setPrinting('customer'), 400)
     return () => clearTimeout(t)
   }, [order])
+
+  // جوب لكل نسخة: نرسم النسخة لوحدها، نطبع، ومانبدّلش غير لما الطباعة تخلص
+  // فعلاً (afterprint) علشان مانغيّرش الصفحة والجوب الأول لسه بيتقرا.
+  useEffect(() => {
+    if (!printing) return
+    let moved = false
+    const next = () => {
+      if (moved) return
+      moved = true
+      setPrinting(p => (p === 'customer' ? 'shop' : null))
+    }
+    window.addEventListener('afterprint', next)
+    // احتياطي لو المتصفح ماطلعش afterprint
+    const fallback = setTimeout(next, 4000)
+    const start = setTimeout(() => window.print(), 300)
+    return () => {
+      window.removeEventListener('afterprint', next)
+      clearTimeout(fallback)
+      clearTimeout(start)
+    }
+  }, [printing])
 
   const when = useMemo(() => {
     if (!order) return ''
@@ -139,13 +163,14 @@ export default function ReceiptPage() {
   return (
     <>
       {/* خارج styled-jsx عن قصد: @page لازم توصل للمتصفح زي ما هي */}
-      <style dangerouslySetInnerHTML={{ __html: '@page { size: 80mm auto; margin: 0; }' }} />
+      <style dangerouslySetInnerHTML={{ __html: '@page { size: 72mm auto; margin: 0; }' }} />
       <div className="screen-only">
-        <button onClick={() => window.print()} className="btn">🖨️ اطبع</button>
+        <button onClick={() => setPrinting('customer')} className="btn">🖨️ اطبع</button>
         <button onClick={() => router.back()} className="btn ghost">رجوع</button>
       </div>
 
       {/* ───────── نسخة العميل ───────── */}
+      {printing !== 'shop' && (
       <div className="receipt first">
         <Head copy="نسخة العميل" />
         <Meta withPrices />
@@ -177,9 +202,10 @@ export default function ReceiptPage() {
           {shop.phone && <div dir="ltr">{shop.phone}</div>}
         </div>
       </div>
-
+      )}
 
       {/* ───────── نسخة المحل: نفس أرقام العميل، بتمشي مع الشنطة ───────── */}
+      {printing !== 'customer' && (
       <div className="receipt">
         <Head copy="نسخة المحل" />
         <Meta withPrices />
@@ -207,18 +233,18 @@ export default function ReceiptPage() {
         {order.notes && <div className="note box">{order.notes}</div>}
         <div className="foot"><div>{order.order_number}</div></div>
       </div>
+      )}
 
       <style jsx global>{`
         html, body { background: #fff; }
         body { margin: 0; }
 
-        /* كل نسخة صفحة لوحدها: مابتتقسمش في نصها مهما كان مقاس الورق،
-           وعلى الطابعة الحرارية بقطّاعة ده معناه قطعة بين النسختين. */
-        .receipt { break-inside: avoid-page; page-break-inside: avoid; }
-        .receipt.first { break-after: page; page-break-after: always; }
-        .receipt:last-of-type { break-after: auto; page-break-after: auto; }
+        /* مافيش قواعد قطع صفحات هنا عن قصد: كل نسخة بتتبعت في جوب لوحدها
+           (شوف printing فوق)، فكل نسخة بتبدأ من أول صفحة جديدة أصلاً.
+           avoid-page اتشال لأنه مابقاش بيعمل حاجة، وكان ممكن يرمي نسخة
+           طويلة لصفحة تانية ويسيب الأولى فاضية. */
         .receipt {
-          width: 72mm; margin: 0 auto; padding: 3mm 0;
+          width: 68mm; margin: 0 auto; padding: 3mm 0;
           font-family: "Cairo", "Segoe UI", sans-serif;
           color: #000; direction: rtl; font-size: 11.5px; line-height: 1.32;
         }
