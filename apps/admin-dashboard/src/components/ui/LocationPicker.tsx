@@ -97,6 +97,9 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
       const data = await res.json()
       if (!res.ok) { toast(data?.error ?? 'تعذّر قراءة اللينك', 'error'); return }
       setPoint({ lat: data.lat, lng: data.lng })
+      // لينك «مكان» مافيهوش دبوس، فالإحداثيات اتفكّت من الـPlus Code: دقتها
+      // حوالي ١٤ متر. نقول كده بصراحة عشان الموظف يتأكد من الخريطة قبل الحفظ.
+      if (data.approx) toast('اتقرا من الـPlus Code — تأكد من الخريطة، الدقة حوالي ١٤ متر', 'warning')
     } catch {
       toast('تعذّر الاتصال', 'error')
     } finally {
@@ -263,7 +266,7 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
             </button>
           </div>
           <p className="text-[10px] text-slate-400">
-            الزق اللينك اللي العميل بعته على واتساب، أو اكتب الإحداثيات كده: 30.0016, 31.5513
+            الزق اللينك اللي العميل بعته على واتساب، أو الإحداثيات كده: 30.0016, 31.5513، أو الـPlus Code
           </p>
 
           {point && (

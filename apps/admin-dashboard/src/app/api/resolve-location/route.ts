@@ -37,6 +37,84 @@ function extract(url: string): { lat: number; lng: number } | null {
   return null
 }
 
+/**
+ * فك الـPlus Code.
+ *
+ * لما العميل يبعت «مكان» من الخريطة بدل ما يبعت موقعه، جوجل بيدي لينك اسم
+ * من غير أي إحداثيات — زي /maps/place/2H22+RRG+The+Square+Compound. الأنماط
+ * اللي فوق مابتلاقيش حاجة فيه، لكن الـPlus Code نفسه إحداثيات متشفّرة، فبنفكه.
+ *
+ * الكود القصير (أربع خانات قبل +) ناقص أول أربع حروف، والناقص ده بيترجع
+ * بالنسبة لنقطة مرجعية: بنجرب المربعات المجاورة وناخد أقربها للمرجع.
+ */
+const OLC = '23456789CFGHJMPQRVWX'
+// المرجع: القاهرة الجديدة. الغموض في الكود القصير درجة كاملة (~111 كم)،
+// والمرجع ده بيغطي القاهرة الكبرى كلها وهي منطقة شغلنا.
+const REF = { lat: 30.03, lng: 31.47 }
+
+/** عشر خانات، من غير علامة الزائد */
+function olcEncode(lat: number, lng: number): string {
+  let la = Math.min(Math.max(lat, -90), 89.999999) + 90
+  let lo = (((lng + 180) % 360) + 360) % 360
+  let out = ''
+  let res = 20
+  for (let i = 0; i < 5; i++) {
+    const d1 = Math.floor(la / res)
+    const d2 = Math.floor(lo / res)
+    out += OLC[d1] + OLC[d2]
+    la -= d1 * res
+    lo -= d2 * res
+    res /= 20
+  }
+  return out
+}
+
+function olcDecode(code: string): { lat: number; lng: number } | null {
+  const c = code.replace('+', '').toUpperCase()
+  // الخانة الحادية عشرة شبكة تانية خالص؛ عشر خانات = دقة ~14 متر وده كفاية
+  const even = c.slice(0, c.length - (c.length % 2))
+  if (even.length < 8) return null
+  let la = -90
+  let lo = -180
+  let res = 20
+  for (let i = 0; i < even.length; i += 2) {
+    const a = OLC.indexOf(even[i])
+    const b = OLC.indexOf(even[i + 1])
+    if (a < 0 || b < 0) return null
+    la += a * res
+    lo += b * res
+    res /= 20
+  }
+  const size = res * 20
+  return { lat: la + size / 2, lng: lo + size / 2 }
+}
+
+function fromPlusCode(raw: string): { lat: number; lng: number } | null {
+  // الفاصل ممكن يبقى مسافة لو اللينك عدّى على ترميز الاستعلام
+  const m = raw.toUpperCase().match(
+    /(?:^|[^0-9A-Z])([23456789CFGHJMPQRVWX]{4,8})[+ ]([23456789CFGHJMPQRVWX]{2,3})(?![0-9A-Z])/,
+  )
+  if (!m) return null
+  const head = m[1]
+  const tail = m[2]
+  if (head.length === 8) return olcDecode(head + tail)
+
+  const dropped = 8 - head.length
+  if (dropped % 2 !== 0) return null
+  const block = Math.pow(20, 2 - dropped / 2)
+  let best: { d: number; p: { lat: number; lng: number } } | null = null
+  for (const dla of [-block, 0, block]) {
+    for (const dlo of [-block, 0, block]) {
+      const prefix = olcEncode(REF.lat + dla, REF.lng + dlo).slice(0, dropped)
+      const p = olcDecode(prefix + head + tail)
+      if (!p) continue
+      const d = (p.lat - REF.lat) ** 2 + (p.lng - REF.lng) ** 2
+      if (!best || d < best.d) best = { d, p }
+    }
+  }
+  return best ? best.p : null
+}
+
 export async function POST(req: NextRequest) {
   let raw = ''
   try {
@@ -52,6 +130,12 @@ export async function POST(req: NextRequest) {
   if (bare) {
     const lat = parseFloat(bare[1]); const lng = parseFloat(bare[2])
     if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return NextResponse.json({ lat, lng })
+  }
+
+  // أو لزق الـPlus Code نفسه من تطبيق الخريطة، مش لينك
+  if (!/https?:\/\//i.test(raw) && !/(google|goo\.gl|g\.co)/i.test(raw)) {
+    const pc = fromPlusCode(raw)
+    if (pc) return NextResponse.json({ ...pc, approx: true })
   }
 
   let target: URL
@@ -87,6 +171,10 @@ export async function POST(req: NextRequest) {
     const html = (await res.text()).slice(0, 200_000)
     const fromHtml = extract(html)
     if (fromHtml) return NextResponse.json(fromHtml)
+
+    // لينك «مكان» مافيهوش إحداثيات خالص، بس فيه الـPlus Code
+    const fromCode = fromPlusCode(res.url) ?? fromPlusCode(html)
+    if (fromCode) return NextResponse.json({ ...fromCode, approx: true })
   } catch {
     return NextResponse.json({ error: 'تعذّر فتح اللينك — جرّب تاني' }, { status: 502 })
   }
