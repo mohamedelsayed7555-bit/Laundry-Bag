@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import { MapPin, Check, Loader2, ExternalLink, TriangleAlert } from 'lucide-react'
+import { MapPin, Check, Loader2, ExternalLink, TriangleAlert, Pencil, Lock } from 'lucide-react'
 import { useToast } from '@/components/ui/Toast'
 
 export interface SavedAddress {
@@ -37,6 +37,11 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
   const [resolving, setResolving] = useState(false)
   const [saving, setSaving] = useState(false)
   const [f, setF] = useState({ label: '', building: '', floor: '', apartment: '', landmark: '' })
+  // العنوان اللي بنعدّله دلوقتي — null يعني إحنا بنضيف جديد
+  const [editing, setEditing] = useState<SavedAddress | null>(null)
+  // عنوان عليه طلب شغال: السائق ماسك إحداثياته، فتعديله بيبعته مكان
+  // والتطبيق يوريه مكان تاني. نفس القفل الموجود في تطبيق العميل.
+  const [locks, setLocks] = useState<Record<string, string>>({})
   // العنوان اتحفظ بس طلع بره نطاق التغطية — قرار المشي بيه قرار الأدمن
   const [outOfZone, setOutOfZone] = useState<{ id: string; km: number } | null>(null)
   const { toast } = useToast()
@@ -58,6 +63,28 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
     return () => { alive = false }
   }, [addresses])
 
+  // أنهي عناوين عليها طلب شغال — السيرفر هو اللي بيقرر، والزرار بيتعطّل على أساسه
+  useEffect(() => {
+    let alive = true
+    if (!customerId) { setLocks({}); return }
+    ;(async () => {
+      const { data } = await supabase.rpc('admin_address_locks', { p_user_id: customerId })
+      if (!alive) return
+      const map: Record<string, string> = {}
+      for (const r of (data as any[]) ?? []) map[r.address_id] = r.order_number
+      setLocks(map)
+    })()
+    return () => { alive = false }
+  }, [customerId, addresses])
+
+  // عنوان واحد أو عنوان افتراضي: يتحدد لوحده بدل ضغطة من غير فايدة
+  useEffect(() => {
+    if (value || addresses.length === 0) return
+    const pick = addresses.find(a => a.is_default) ?? (addresses.length === 1 ? addresses[0] : null)
+    if (pick) onChange(pick.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addresses, value])
+
   async function resolve() {
     if (!link.trim()) { toast('الزق لينك اللوكيشن', 'error'); return }
     setResolving(true); setPoint(null)
@@ -77,36 +104,74 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
     }
   }
 
+  function reset() {
+    setAdding(false); setEditing(null); setLink(''); setPoint(null)
+    setF({ label: '', building: '', floor: '', apartment: '', landmark: '' })
+  }
+
+  function openEdit(a: SavedAddress) {
+    if (locks[a.id]) return
+    setEditing(a); setAdding(true); setLink('')
+    setPoint({ lat: Number(a.lat), lng: Number(a.lng) })
+    setF({
+      label: a.label ?? '', building: a.building ?? '', floor: a.floor ?? '',
+      apartment: a.apartment ?? '', landmark: a.landmark ?? '',
+    })
+  }
+
   async function save() {
     if (!customerId) { toast('اختار العميل الأول', 'error'); return }
     if (!point) { toast('تحقق من اللينك الأول', 'error'); return }
     if (!f.label.trim()) { toast('اكتب وصف للمكان', 'error'); return }
 
     setSaving(true)
-    // الحفظ بيعدي على دالة بصلاحية أدمن: سياسة الجدول بتسمح للعميل بنفسه بس،
-    // والدالة كمان بترجّع هو داخل نطاق التغطية ولا لأ
-    const { data, error } = await supabase.rpc('admin_add_address', {
-      p_user_id: customerId,
-      p_label: f.label.trim(),
-      p_lat: point.lat, p_lng: point.lng,
-      p_building: f.building.trim() || null,
-      p_floor: f.floor.trim() || null,
-      p_apartment: f.apartment.trim() || null,
-      p_landmark: f.landmark.trim() || null,
-    })
+    // الحفظ بيعدي على دالة بصلاحية أدمن: سياسة الجدول بتسمح للعميل بنفسه بس.
+    // والتعديل بيترفض على السيرفر لو العنوان عليه طلب شغال، مهما عملت الواجهة.
+    const { data, error } = editing
+      ? await supabase.rpc('admin_update_address', {
+          p_address_id: editing.id,
+          p_label: f.label.trim(),
+          p_lat: point.lat, p_lng: point.lng,
+          p_building: f.building.trim() || null,
+          p_floor: f.floor.trim() || null,
+          p_apartment: f.apartment.trim() || null,
+          p_landmark: f.landmark.trim() || null,
+        })
+      : await supabase.rpc('admin_add_address', {
+          p_user_id: customerId,
+          p_label: f.label.trim(),
+          p_lat: point.lat, p_lng: point.lng,
+          p_building: f.building.trim() || null,
+          p_floor: f.floor.trim() || null,
+          p_apartment: f.apartment.trim() || null,
+          p_landmark: f.landmark.trim() || null,
+        })
     setSaving(false)
 
     const res = data as any
-    if (error || !res?.id) { toast('حصل خطأ أثناء حفظ العنوان', 'error'); return }
-    onChange(res.id)
-    setAdding(false); setLink(''); setPoint(null)
-    setF({ label: '', building: '', floor: '', apartment: '', landmark: '' })
+    if (error) { toast('حصل خطأ أثناء حفظ العنوان', 'error'); return }
+
+    if (editing) {
+      if (res?.ok !== true) {
+        toast(res?.reason === 'locked'
+          ? `مينفعش — العنوان ده على الطلب ${res.order_number} وهو لسه شغال`
+          : 'حصل خطأ أثناء التعديل', 'error')
+        return
+      }
+    } else if (!res?.id) {
+      toast('حصل خطأ أثناء حفظ العنوان', 'error'); return
+    }
+
+    const savedId = editing ? editing.id : res.id
+    const wasEditing = !!editing
+    onChange(savedId)
+    reset()
     if (res.in_zone === false) {
-      setOutOfZone({ id: res.id, km: Number(res.distance_km) || 0 })
-      toast(`اتحفظ — بس بره نطاق التغطية (${res.distance_km} كم)`, 'error')
+      setOutOfZone({ id: savedId, km: Number(res.distance_km) || 0 })
+      toast(`${wasEditing ? 'اتعدّل' : 'اتحفظ'} — بس بره نطاق التغطية (${res.distance_km} كم)`, 'error')
     } else {
       setOutOfZone(null)
-      toast('تم حفظ العنوان')
+      toast(wasEditing ? 'تم تعديل العنوان' : 'تم حفظ العنوان')
     }
     await onSaved?.()
   }
@@ -132,12 +197,32 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
                     </span>
                   )}
                 </span>
-                <a href={`https://www.google.com/maps?q=${a.lat},${a.lng}`} target="_blank" rel="noreferrer"
-                   onClick={e => e.stopPropagation()}
-                   className="text-[11px] text-blue-600 hover:underline flex items-center gap-0.5 shrink-0">
-                  <ExternalLink size={11} /> خريطة
-                </a>
+                <span className="flex items-center gap-2 shrink-0">
+                  {locks[a.id] ? (
+                    <span title={`على الطلب ${locks[a.id]} وهو لسه شغال`}
+                      className="text-[10px] text-slate-400 flex items-center gap-0.5">
+                      <Lock size={10} /> مقفول
+                    </span>
+                  ) : (
+                    <span role="button" tabIndex={0}
+                      onClick={e => { e.stopPropagation(); openEdit(a) }}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); openEdit(a) } }}
+                      className="text-[11px] text-slate-500 hover:text-blue-600 flex items-center gap-0.5 cursor-pointer">
+                      <Pencil size={11} /> تعديل
+                    </span>
+                  )}
+                  <a href={`https://www.google.com/maps?q=${a.lat},${a.lng}`} target="_blank" rel="noreferrer"
+                     onClick={e => e.stopPropagation()}
+                     className="text-[11px] text-blue-600 hover:underline flex items-center gap-0.5">
+                    <ExternalLink size={11} /> خريطة
+                  </a>
+                </span>
               </div>
+              {locks[a.id] && (
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  عليه الطلب {locks[a.id]} — السائق ماسك إحداثياته، فمينفعش يتعدّل دلوقتي
+                </p>
+              )}
               {(a.building || a.floor || a.apartment || a.landmark) && (
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   {[a.building && `عمارة ${a.building}`, a.floor && `دور ${a.floor}`,
@@ -157,10 +242,17 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
       ) : (
         <div className="border border-navy-100 rounded-xl p-3 space-y-2.5 bg-navy-50/30">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold">عنوان جديد</span>
-            <button type="button" onClick={() => { setAdding(false); setPoint(null); setLink('') }}
+            <span className="text-xs font-semibold">{editing ? `تعديل: ${editing.label}` : 'عنوان جديد'}</span>
+            <button type="button" onClick={reset}
               className="text-slate-400 hover:text-slate-600 text-xs">إلغاء</button>
           </div>
+
+          {editing && (
+            <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+              التعديل ده هيظهر للعميل في تطبيقه. سيب خانة اللينك فاضية لو المكان زي ما هو
+              وإنت بتصحّح الوصف بس.
+            </p>
+          )}
 
           <div className="flex gap-2">
             <input value={link} onChange={e => setLink(e.target.value)} dir="ltr"
@@ -201,7 +293,7 @@ export default function LocationPicker({ customerId, addresses, value, onChange,
 
               <button type="button" onClick={save} disabled={saving}
                 className="w-full bg-blue-600 text-white py-2 rounded-xl text-sm font-medium disabled:opacity-50">
-                {saving ? 'جاري الحفظ…' : 'حفظ العنوان واختياره'}
+                {saving ? 'جاري الحفظ…' : editing ? 'احفظ التعديل' : 'حفظ العنوان واختياره'}
               </button>
             </>
           )}

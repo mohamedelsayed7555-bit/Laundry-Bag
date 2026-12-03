@@ -146,7 +146,7 @@ export default function ReceiptPage() {
       </div>
 
       {/* ───────── نسخة العميل ───────── */}
-      <div className="receipt">
+      <div className="receipt first">
         <Head copy="نسخة العميل" />
         <Meta withPrices />
         <div className="rule" />
@@ -178,7 +178,6 @@ export default function ReceiptPage() {
         </div>
       </div>
 
-      <div className="cut">✂ — — — — — — — — — — — — — — —</div>
 
       {/* ───────── نسخة المحل: بدون أسعار، تمشي مع الشنطة ───────── */}
       <div className="receipt">
@@ -197,6 +196,11 @@ export default function ReceiptPage() {
         html, body { background: #fff; }
         body { margin: 0; }
 
+        /* كل نسخة صفحة لوحدها: مابتتقسمش في نصها مهما كان مقاس الورق،
+           وعلى الطابعة الحرارية بقطّاعة ده معناه قطعة بين النسختين. */
+        .receipt { break-inside: avoid-page; page-break-inside: avoid; }
+        .receipt.first { break-after: page; page-break-after: always; }
+        .receipt:last-of-type { break-after: auto; page-break-after: auto; }
         .receipt {
           width: 72mm; margin: 0 auto; padding: 3mm 0;
           font-family: "Cairo", "Segoe UI", sans-serif;
@@ -236,7 +240,11 @@ export default function ReceiptPage() {
         .foot { text-align: center; margin-top: 2mm; font-size: 10px; }
         .thanks { font-weight: 700; font-size: 11.5px; margin: 1mm 0; }
 
-        .cut { text-align: center; font-size: 10px; color: #000; margin: 1mm 0; }
+        /* دليل قص للطابعة اللي من غير قطّاعة */
+        .receipt.first::after {
+          content: "✂ — — — — — — — — — — — —";
+          display: block; text-align: center; font-size: 9px; margin-top: 3mm;
+        }
 
         .screen-only { display: flex; gap: 8px; justify-content: center; padding: 12px; }
         .btn {
