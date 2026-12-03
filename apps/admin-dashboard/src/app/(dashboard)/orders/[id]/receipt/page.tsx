@@ -74,11 +74,16 @@ export default function ReceiptPage() {
       moved = true
       setPrinting(p => (p === 'customer' ? 'shop' : null))
     }
+    // الاحتياطي ده لحالة واحدة بس: إن print() ماتفتحش أصلاً. أول ما الديالوج
+    // يفتح بنلغيه — الديالوج بيقرا الصفحة لحظيًا، فلو بدّلنا النسخة وهو مفتوح
+    // بيطبع النسخة الغلط ويبلع الجوب التاني.
+    const fallback = setTimeout(next, 8000)
+    const onBefore = () => clearTimeout(fallback)
+    window.addEventListener('beforeprint', onBefore)
     window.addEventListener('afterprint', next)
-    // احتياطي لو المتصفح ماطلعش afterprint
-    const fallback = setTimeout(next, 4000)
     const start = setTimeout(() => window.print(), 300)
     return () => {
+      window.removeEventListener('beforeprint', onBefore)
       window.removeEventListener('afterprint', next)
       clearTimeout(fallback)
       clearTimeout(start)
