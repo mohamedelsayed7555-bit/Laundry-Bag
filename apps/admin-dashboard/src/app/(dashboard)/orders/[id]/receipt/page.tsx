@@ -38,23 +38,29 @@ export default function ReceiptPage() {
   const router = useRouter()
   const [order, setOrder] = useState<any>(null)
   const [shop, setShop] = useState<{ phone: string }>({ phone: '' })
+  // وحدة كل صنف من الكتالوج: متر مربع (سجاد) أو متر (ستائر) أو قطعة.
+  // بتتجاب من الجدول مش من اسم الصنف، عشان الاسم ممكن يتغير.
+  const [units, setUnits] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   // null = الاتنين على الشاشة. وقت الطباعة بنبعت نسخة واحدة في كل جوب.
   const [printing, setPrinting] = useState<'customer' | 'shop' | null>(null)
 
   useEffect(() => {
     ;(async () => {
-      const [{ data: o, error: e }, { data: s }] = await Promise.all([
+      const [{ data: o, error: e }, { data: s }, { data: pr }] = await Promise.all([
         supabase.from('orders')
           .select('order_number, created_at, status, items, items_count, subtotal, discount, discount_label, delivery_fee, total, payment_method, payment_status, notes, order_type, gift_included, customer:users!orders_customer_id_fkey(name, phone, customer_code), address:addresses(label, building, floor, apartment, landmark)')
           .eq('id', id).single(),
         supabase.from('settings').select('key, value').in('key', ['contact_info']),
+        supabase.from('prices').select('item_type, service_type, unit'),
       ])
       if (e || !o) { setError('مفيش طلب بالرقم ده'); return }
       setOrder(o)
       const raw = (k: string) => s?.find((r: any) => r.key === k)?.value
       const contact = raw('contact_info') as any
       setShop({ phone: String(contact?.phone ?? '') })
+      setUnits(Object.fromEntries(
+        (pr ?? []).map((r: any) => [`${r.item_type}|${r.service_type}`, r.unit ?? 'piece'])))
     })()
   }, [id])
 
@@ -142,6 +148,11 @@ export default function ReceiptPage() {
     </>
   )
 
+  // السجاد بيتباع بالمتر المربع والستائر بالمتر، فعمود «عدد» فيهم مساحة مش
+  // قطع. من غير الوحدة وسعرها العميل بيقرا «1.5» و«60.00» وماعرفش الرقم جه
+  // منين، فبنكتب الوحدة جنب الرقم وسعر الوحدة تحت اسم الصنف.
+  const UNIT_LABEL: Record<string, string> = { sqm: 'م²', meter: 'م' }
+
   const Lines = ({ withPrices }: { withPrices: boolean }) => (
     <table>
       <thead>
@@ -152,16 +163,25 @@ export default function ReceiptPage() {
         </tr>
       </thead>
       <tbody>
-        {items.map((it, i) => (
-          <tr key={i}>
-            <td className="l">
-              {it.name}
-              <small>{svc(it.service_type)}{it.size ? ` · ${it.size}` : ''}</small>
-            </td>
-            <td className="c">{it.quantity}</td>
-            {withPrices && <td className="r">{money(it.price * it.quantity)}</td>}
-          </tr>
-        ))}
+        {items.map((it, i) => {
+          const u = UNIT_LABEL[units[`${it.name}|${it.service_type}`] ?? '']
+          return (
+            <tr key={i}>
+              <td className="l">
+                {/* «سجاد عادي (سعر المتر المربع)» بيلف لسطرين في كل بند، والجزء
+                    اللي بين القوسين بقى مكرر وإحنا بنكتب سعر المتر تحته. شيله
+                    وفّر 3.2 سم في فاتورة من 8 بنود. */}
+                {u ? it.name.replace(/\s*\([^)]*\)\s*$/, '') : it.name}
+                <small>
+                  {svc(it.service_type)}{it.size ? ` · ${it.size}` : ''}
+                  {withPrices && ` · ${Number(it.price)} ج.م${u ? `/${u}` : ' للقطعة'}`}
+                </small>
+              </td>
+              <td className="c">{it.quantity}{u ? ` ${u}` : ''}</td>
+              {withPrices && <td className="r">{money(it.price * it.quantity)}</td>}
+            </tr>
+          )
+        })}
       </tbody>
     </table>
   )
@@ -276,7 +296,7 @@ export default function ReceiptPage() {
         td { padding: 0.7mm 0; vertical-align: top; font-size: 11.5px; }
         tbody tr + tr td { border-top: 1px dotted #999; }
         .l { text-align: right; }
-        .c { text-align: center; width: 9mm; }
+        .c { text-align: center; width: 15mm; white-space: nowrap; }
         .r { text-align: left; width: 18mm; font-weight: 700; }
         td small { display: block; font-size: 9.5px; }
 
