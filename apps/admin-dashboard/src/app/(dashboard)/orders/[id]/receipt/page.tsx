@@ -21,6 +21,10 @@ import { SERVICE_TYPE_LABELS, type ServiceType } from '@cleano/shared-types'
 const svc = (s: string) => SERVICE_TYPE_LABELS[s as ServiceType] ?? s
 const money = (n: number) => Number(n ?? 0).toFixed(2)
 
+// الاسم التجاري الكامل، على الورق بس. إعداد org_name في الداتابيز سايب زي ما
+// هو لأن التطبيق وحاجات تانية شغالة عليه، والزيادة دي مطلوبة في الفاتورة وحدها.
+const RECEIPT_BRAND = 'Laundry Bag Group'
+
 const PAY_LABEL: Record<string, string> = {
   cash: 'كاش', visa: 'فيزا', e_wallet: 'محفظة', wallet: 'محفظة', instapay: 'إنستا باي',
 }
@@ -33,7 +37,7 @@ export default function ReceiptPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
   const [order, setOrder] = useState<any>(null)
-  const [shop, setShop] = useState<{ name: string; phone: string }>({ name: 'Laundry Bag', phone: '' })
+  const [shop, setShop] = useState<{ phone: string }>({ phone: '' })
   const [error, setError] = useState('')
   // null = الاتنين على الشاشة. وقت الطباعة بنبعت نسخة واحدة في كل جوب.
   const [printing, setPrinting] = useState<'customer' | 'shop' | null>(null)
@@ -44,16 +48,13 @@ export default function ReceiptPage() {
         supabase.from('orders')
           .select('order_number, created_at, status, items, items_count, subtotal, discount, discount_label, delivery_fee, total, payment_method, payment_status, notes, order_type, gift_included, customer:users!orders_customer_id_fkey(name, phone, customer_code), address:addresses(label, building, floor, apartment, landmark)')
           .eq('id', id).single(),
-        supabase.from('settings').select('key, value').in('key', ['org_name', 'contact_info']),
+        supabase.from('settings').select('key, value').in('key', ['contact_info']),
       ])
       if (e || !o) { setError('مفيش طلب بالرقم ده'); return }
       setOrder(o)
       const raw = (k: string) => s?.find((r: any) => r.key === k)?.value
       const contact = raw('contact_info') as any
-      setShop({
-        name: String(raw('org_name') ?? 'Laundry Bag').replace(/^"|"$/g, ''),
-        phone: String(contact?.phone ?? ''),
-      })
+      setShop({ phone: String(contact?.phone ?? '') })
     })()
   }, [id])
 
@@ -115,7 +116,7 @@ export default function ReceiptPage() {
 
   const Head = ({ copy }: { copy: string }) => (
     <div className="head">
-      <div className="brand">{shop.name}</div>
+      <div className="brand">{RECEIPT_BRAND}</div>
       <div className="sub">غسيل وكي من باب بيتك</div>
       {shop.phone && <div className="sub">{shop.phone}</div>}
       <div className="copy">{copy}</div>
