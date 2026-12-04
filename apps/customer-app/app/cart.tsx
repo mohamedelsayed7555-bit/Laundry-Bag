@@ -8,7 +8,7 @@ import DateTimePicker from '@react-native-community/datetimepicker'
 import { useAuth } from '../src/contexts/AuthContext'
 import { useLanguage } from '../src/contexts/LanguageContext'
 import { haversineKm, num, parseZones, inZone, deliveryFeeFor, type Zone } from '../src/utils/distance'
-import { useCart } from '../src/contexts/CartContext'
+import { useCart, unitsOf, lineTotal, toOrderItem } from '../src/contexts/CartContext'
 import { useCustomAlert } from '../src/components/CustomAlert'
 import { playNotificationSound } from '../src/hooks/useNotifications'
 import { supabase } from '../src/lib/supabase'
@@ -224,9 +224,11 @@ export default function CartScreen() {
 
   const uncoveredItems = cart.filter((i: any) => !subCoverage.coveredServices.includes(i.service_type))
   const coveredItems = cart.filter((i: any) => subCoverage.coveredServices.includes(i.service_type))
-  const uncoveredTotal = uncoveredItems.reduce((sum: number, i: any) => sum + (i.price * i.quantity), 0)
-  const uncoveredCount = uncoveredItems.reduce((sum: number, i: any) => sum + i.quantity, 0)
-  const coveredCount = coveredItems.reduce((sum: number, i: any) => sum + i.quantity, 0)
+  const uncoveredTotal = uncoveredItems.reduce((sum: number, i: any) => sum + lineTotal(i), 0)
+  // A plan's allowance is counted in units, the way the server counts it: a rug
+  // takes its square metres out of the plan, not one piece.
+  const uncoveredCount = uncoveredItems.reduce((sum: number, i: any) => sum + Math.ceil(unitsOf(i)), 0)
+  const coveredCount = coveredItems.reduce((sum: number, i: any) => sum + Math.ceil(unitsOf(i)), 0)
   const subRemaining = subCoverage.totalRemaining
   const subExhausted = activeSubs.length > 0 && subRemaining === 0
   const useSubscription = activeSubs.length > 0 && subRemaining > 0 && coveredCount > 0
@@ -240,7 +242,7 @@ export default function CartScreen() {
     let total = 0
     for (let i = coveredItems.length - 1; i >= 0 && remaining > 0; i--) {
       const item = coveredItems[i]
-      const take = Math.min(item.quantity, remaining)
+      const take = Math.min(Math.ceil(unitsOf(item)), remaining)
       total += take * item.price
       remaining -= take
     }
@@ -256,9 +258,7 @@ export default function CartScreen() {
   // A campaign can carry a different rate per service, so the server needs the
   // lines themselves, not just a total. It prices them again on its side.
   const promoItems = useMemo(
-    () => JSON.stringify(cart.map((i: any) => ({
-      name: i.name, service_type: i.service_type, quantity: i.quantity,
-    }))),
+    () => JSON.stringify(cart.map(toOrderItem)),
     [cart],
   )
   useEffect(() => {
@@ -418,9 +418,9 @@ export default function CartScreen() {
     // Prices, delivery fee, plan coverage, coupon and the welcome gift are all decided on the server.
     const { data: placed, error } = await supabase.rpc('place_order', {
       p: {
-        // `size` travels with a line priced by area; the server drops it on any
-        // other line, so sending it unconditionally is safe
-        items: cart.map((i: any) => ({ name: i.name, service_type: i.service_type, quantity: i.quantity, size: i.size ?? null })),
+        // `size` and `area_m2` travel with a line priced by area; the server
+        // drops them on any other line, so sending them is always safe
+        items: cart.map(toOrderItem),
         address_id: selectedAddress.id,
         delivery_address_id: sameAddress ? null : deliveryAddress?.id ?? null,
         payment_method: paymentMethod,
@@ -579,10 +579,10 @@ export default function CartScreen() {
         {/* Items */}
         <Card pad={false} style={{ overflow: 'hidden' }}>
           {cart.map((item, i) => {
-            // a line priced by area counts whole pieces, each one `area` m², so
-            // the stepper moves by that step and the row shows the measurement
-            const step = item.area && item.area > 0 ? item.area : 0
-            const pieces = step > 0 ? Math.max(1, Math.round(item.quantity / step)) : item.quantity
+            // quantity is pieces now, so the stepper moves one piece at a time
+            // and the row shows the measurement those pieces come to
+            const measured = !!item.area_m2 && item.area_m2 > 0
+            const pieces = item.quantity
             // a size with two sides is an area, a single number is a length;
             // the stored measurement is the only thing that says which
             const sqm = !!item.size && /[x×*]/.test(item.size)
@@ -596,20 +596,16 @@ export default function CartScreen() {
                   </Text>
                   <Text style={[s.cartItemPrice, { color: b.muted }]} numberOfLines={1}>
                     <Text style={[s.cartItemPriceNum, { color: b.isDark ? '#38BDF8' : '#0284C7' }]}>{money(item.price)}</Text>
-                    {' '}{t('currency')} / {step > 0 ? uLabel : (isEn ? 'item' : 'قطعة')}
-                    {step > 0 ? ` · ${item.quantity} ${uLabel}` : ''} · {serviceLabel(item.service_type)}
+                    {' '}{t('currency')} / {measured ? uLabel : (isEn ? 'item' : 'قطعة')}
+                    {measured ? ` · ${unitsOf(item)} ${uLabel}` : ''} · {serviceLabel(item.service_type)}
                   </Text>
                 </View>
                 <Stepper
                   qty={pieces}
                   onRemove={() => removeItem(i)}
-                  onMinus={() => {
-                    if (step > 0) { if (pieces <= 1) removeItem(i); else updateQuantity(i, item.quantity - step) }
-                    else updateQuantity(i, item.quantity - 1)
-                  }}
+                  onMinus={() => { if (pieces <= 1) removeItem(i); else updateQuantity(i, item.quantity - 1) }}
                   onPlus={() => {
-                    const next = item.quantity + (step > 0 ? step : 1)
-                    if (next <= 500) updateQuantity(i, next)
+                    if (unitsOf({ ...item, quantity: item.quantity + 1 }) <= 500) updateQuantity(i, item.quantity + 1)
                   }}
                 />
               </View>

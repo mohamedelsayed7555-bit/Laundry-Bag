@@ -7,13 +7,52 @@ const CART_PREFIX = 'cleano_cart_'
 export type CartItem = {
   name: string
   service_type: string
-  /** pieces — or whole square metres for an item the catalogue prices by area */
+  /** pieces. A rug is one piece whatever its size. */
   quantity: number
   price: number
   /** "2×3", only on an item priced by area */
   size?: string
-  /** whole m² of ONE piece that size, so the stepper can add a whole rug at a time */
-  area?: number
+  /** m² (or running metres) of ONE piece that size, to the centimetre */
+  area_m2?: number
+}
+
+/** Billable units on a line: its measurement times its pieces, or just its pieces. */
+export const unitsOf = (i: { quantity: number; area_m2?: number }) =>
+  (i.area_m2 ?? 1) * i.quantity
+
+/**
+ * Rounded per line and then summed, which is exactly what _price_items does on
+ * the server, so the figure in the app is the figure the customer is charged.
+ */
+export const lineTotal = (i: { price: number; quantity: number; area_m2?: number }) =>
+  Math.round(i.price * unitsOf(i) * 100) / 100
+
+/** The shape the server is sent. One definition, so no screen can leave a field out. */
+export const toOrderItem = (i: CartItem) => ({
+  name: i.name,
+  service_type: i.service_type,
+  quantity: i.quantity,
+  size: i.size ?? null,
+  ...(i.area_m2 ? { area_m2: i.area_m2 } : {}),
+})
+
+/**
+ * A cart saved by an older build kept the line's quantity as its TOTAL area and
+ * `area` as the whole square metres of one piece. Read as-is by this build, a
+ * two-rug line would be six pieces of three metres each and price for triple.
+ * So it is converted on the way in rather than trusted or thrown away; the
+ * price it converts to is the price that build quoted.
+ */
+const fromStorage = (raw: any): CartItem => {
+  if (raw && raw.area_m2 === undefined && typeof raw.area === 'number' && raw.area > 0) {
+    return {
+      name: raw.name, service_type: raw.service_type, price: raw.price, size: raw.size,
+      quantity: Math.max(1, Math.round((Number(raw.quantity) || 0) / raw.area)),
+      area_m2: raw.area,
+    }
+  }
+  const { area: _legacy, ...rest } = raw ?? {}
+  return rest as CartItem
 }
 
 /**
@@ -66,7 +105,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     AsyncStorage.getItem(cartKey).then(raw => {
       let saved: CartItem[] = []
       if (raw) {
-        try { saved = JSON.parse(raw) } catch { saved = [] }
+        try { saved = (JSON.parse(raw) as any[]).map(fromStorage) } catch { saved = [] }
       }
       const merged = [...saved]
       for (const item of guestItems) {
@@ -119,8 +158,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const clearLastAdded = useCallback(() => setLastAddedIndex(null), [])
 
-  const totalPrice = useMemo(() => cart.reduce((s, i) => s + i.price * i.quantity, 0), [cart])
-  const totalItems = useMemo(() => cart.reduce((s, i) => s + i.quantity, 0), [cart])
+  const totalPrice = useMemo(() => cart.reduce((s, i) => s + lineTotal(i), 0), [cart])
+  // Units, not pieces: this is what the minimum-order rule and the subscription
+  // allowance count on the server, and the screen has to say the same number.
+  const totalItems = useMemo(() => cart.reduce((s, i) => s + Math.ceil(unitsOf(i)), 0), [cart])
 
   const value = useMemo(() => ({ cart, addItem, removeItem, updateQuantity, clearCart, totalPrice, totalItems, lastAddedIndex, clearLastAdded }), [cart, addItem, removeItem, updateQuantity, clearCart, totalPrice, totalItems, lastAddedIndex, clearLastAdded])
 

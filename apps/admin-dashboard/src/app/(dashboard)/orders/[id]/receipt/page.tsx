@@ -153,6 +153,12 @@ export default function ReceiptPage() {
   // منين، فبنكتب الوحدة جنب الرقم وسعر الوحدة تحت اسم الصنف.
   const UNIT_LABEL: Record<string, string> = { sqm: 'م²', meter: 'م' }
 
+// نفس حساب السيرفر بالحرف: المساحة × عدد القطع، والإجمالي مقرّب لكل بند
+// لوحده — عشان مجموع السطور المطبوعة يطلع نفس المطلوب اللي تحت بالقرش.
+const units_ = (i: { quantity: number; area_m2?: number }) => (i.area_m2 ?? 1) * i.quantity
+const lineTotal = (i: { price: number; quantity: number; area_m2?: number }) =>
+  Math.round(i.price * units_(i) * 100) / 100
+
   const Lines = ({ withPrices }: { withPrices: boolean }) => (
     <table>
       <thead>
@@ -177,8 +183,14 @@ export default function ReceiptPage() {
                   {withPrices && ` · ${Number(it.price)} ج.م${u ? `/${u}` : ' للقطعة'}`}
                 </small>
               </td>
-              <td className="c">{it.quantity}{u ? ` ${u}` : ''}</td>
-              {withPrices && <td className="r">{money(it.price * it.quantity)}</td>}
+              {/* عمود «عدد» على بند بالمساحة بيقول المساحة المحسوبة فعلاً —
+                  مساحة القطعة × عدد القطع — عشان العميل يضرب الرقم ده في سعر
+                  المتر اللي تحت الاسم ويطلع نفس الإجمالي اللي قصاده. */}
+              <td className="c">
+                {u ? units_(it) : it.quantity}{u ? ` ${u}` : ''}
+                {u && it.quantity > 1 ? <small>{it.quantity} قطع</small> : null}
+              </td>
+              {withPrices && <td className="r">{money(lineTotal(it))}</td>}
             </tr>
           )
         })}

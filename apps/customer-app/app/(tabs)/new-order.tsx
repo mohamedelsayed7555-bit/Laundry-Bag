@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { useSharedValue, useAnimatedStyle, withSpring, withSequence, withTiming } from 'react-native-reanimated'
 import { MapPin, Plus, Check, Lock, Crown, Settings2, Ruler } from 'lucide-react-native'
 import { useAuth } from '../../src/contexts/AuthContext'
-import { useCart } from '../../src/contexts/CartContext'
+import { useCart, unitsOf, lineTotal } from '../../src/contexts/CartContext'
 import SizeSheet, { type SizePick } from '../../src/components/SizeSheet'
 import { byArabic } from '../../src/utils/arabicSort'
 import { useLanguage } from '../../src/contexts/LanguageContext'
@@ -310,9 +310,9 @@ export default function NewOrderScreen() {
   }
 
   /**
-   * The line's quantity is its total area, so editing a size rebuilds the line
-   * rather than patching it: the measurement is part of what identifies it, and
-   * a size changed into one already in the cart should join that line.
+   * Editing a size rebuilds the line rather than patching it: the measurement is
+   * part of what identifies it, and a size changed into one already in the cart
+   * should join that line.
    */
   const handleSizePick = ({ size, area, count }: SizePick) => {
     const target = sizeFor
@@ -323,14 +323,13 @@ export default function NewOrderScreen() {
     if (target.index !== null) removeItem(target.index)
     addItem({
       name: target.itemType, service_type: selectedService,
-      quantity: area * count, price: unitPrice, size, area,
+      quantity: count, price: unitPrice, size, area_m2: area,
     })
     flashAdded(target.itemType)
   }
 
-  // how many whole pieces a by-area line stands for
-  const piecesOf = (line: { quantity: number; area?: number }) =>
-    line.area && line.area > 0 ? Math.max(1, Math.round(line.quantity / line.area)) : 1
+  // quantity is the piece count now; this stays as the one name the screen reads
+  const piecesOf = (line: { quantity: number }) => Math.max(1, line.quantity)
 
   const catName = (name: string) => locale === 'en' ? (t(`cat:${name}`) !== `cat:${name}` ? t(`cat:${name}`) : name) : name
   const itemName = (name: string) => locale === 'en' ? (t(`item:${name}`) !== `item:${name}` ? t(`item:${name}`) : name) : name
@@ -583,7 +582,6 @@ export default function NewOrderScreen() {
 
                       {sizeLines.map(({ c, i }) => {
                         const pieces = piecesOf(c)
-                        const step = c.area && c.area > 0 ? c.area : 1
                         return (
                           <View key={`${c.size ?? ''}-${i}`} style={[s.sizeLine, { borderTopColor: b.divider }]}>
                             <TouchableOpacity
@@ -597,14 +595,14 @@ export default function NewOrderScreen() {
                                 {pieces > 1 ? ` · ${pieces} ${locale === 'en' ? 'pieces' : 'قطع'}` : ''}
                               </Text>
                               <Text style={[s.sizeLineMeta, { color: b.muted }]} numberOfLines={1}>
-                                {c.quantity} {unit === 'sqm' ? (locale === 'en' ? 'm²' : 'م²') : (locale === 'en' ? 'm' : 'م')} · {money(c.price * c.quantity)} {t('currency')}
+                                {unitsOf(c)} {unit === 'sqm' ? (locale === 'en' ? 'm²' : 'م²') : (locale === 'en' ? 'm' : 'م')} · {money(lineTotal(c))} {t('currency')}
                               </Text>
                             </TouchableOpacity>
                             <Stepper
                               qty={pieces}
                               onRemove={() => removeItem(i)}
-                              onMinus={() => { if (pieces <= 1) removeItem(i); else updateQuantity(i, c.quantity - step) }}
-                              onPlus={() => { if (c.quantity + step <= 500) updateQuantity(i, c.quantity + step) }}
+                              onMinus={() => { if (pieces <= 1) removeItem(i); else updateQuantity(i, c.quantity - 1) }}
+                              onPlus={() => { if (unitsOf({ ...c, quantity: c.quantity + 1 }) <= 500) updateQuantity(i, c.quantity + 1) }}
                             />
                           </View>
                         )

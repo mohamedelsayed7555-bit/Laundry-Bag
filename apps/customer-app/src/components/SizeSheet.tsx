@@ -30,7 +30,7 @@ export const RUN_PRESETS: { l: number; ar: string; en: string }[] = [
 export type PriceUnit = 'sqm' | 'meter'
 
 const MAX_SIDE = 30
-// _price_items rejects a line over 500, and the line's quantity here is an area
+// _price_items refuses a line over 500 billable units (area x pieces)
 const MAX_QTY = 500
 
 /** Arabic-Indic and Eastern-Arabic keyboards send their own digits; the decimal
@@ -111,10 +111,11 @@ export default function SizeSheet({
   const valid = byArea
     ? l > 0 && w > 0 && l <= MAX_SIDE && w <= MAX_SIDE
     : l > 0 && l <= MAX_SIDE
-  // charged by the whole metre, rounded up — the trade's own convention, and it
-  // keeps the quantity an integer the way every other line in the order is
-  const area = valid ? Math.max(1, Math.ceil(byArea ? l * w : l)) : 0
-  const qty = area * count
+  // The real measurement, to the centimetre. It used to be rounded up to a whole
+  // metre because the quantity it was sent as had to be an integer; it is sent as
+  // its own number now, so a 2.2 x 1.1 rug is 2.42 m2 and is charged for 2.42.
+  const area = valid ? Math.round((byArea ? l * w : l) * 100) / 100 : 0
+  const qty = Math.round(area * count * 100) / 100
   const over = qty > MAX_QTY
   const maxCount = area > 0 ? Math.max(1, Math.floor(MAX_QTY / area)) : 1
 
@@ -267,7 +268,7 @@ export default function SizeSheet({
                   </Text>
                 </View>
                 <Text style={[s.summaryPrice, { color: b.tintText }]} numberOfLines={1}>
-                  {valid ? `${money(unitPrice * qty)} ${t('currency')}` : '—'}
+                  {valid ? `${money(Math.round(unitPrice * qty * 100) / 100)} ${t('currency')}` : '—'}
                 </Text>
               </View>
 

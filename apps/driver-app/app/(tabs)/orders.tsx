@@ -484,7 +484,11 @@ export default function DriverOrdersScreen() {
                       thing the driver has to check, not a piece count */}
                   {line?.size ? <Text style={s.itemLineSize}>{line.size} م</Text> : null}
                   <Text style={s.itemLineQty}>
-                    {line?.size ? `${line?.quantity ?? 0} م²` : `×${line?.quantity ?? 0}`}
+                    {/* المساحة = مساحة القطعة × عدد القطع. قبل كده الكمية نفسها
+                        كانت المساحة؛ دلوقتي بقت عدد القطع، فلازم الضرب. */}
+                    {line?.area_m2
+                      ? `${(Number(line.area_m2) || 0) * (Number(line.quantity) || 0)} م²`
+                      : line?.size ? `${line?.quantity ?? 0} م²` : `×${line?.quantity ?? 0}`}
                   </Text>
                 </View>
               ))}

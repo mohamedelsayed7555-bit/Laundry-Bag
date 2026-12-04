@@ -67,9 +67,11 @@ export default function OrdersPage() {
   const [cancelledByFilter, setCancelledByFilter] = useState<'all' | 'admin' | 'customer'>('all')
   const [deliveryFeeSetting, setDeliveryFeeSetting] = useState(0)
   const [prices, setPrices] = useState<{ item_type: string; service_type: string; price: number; unit?: string }[]>([])
-  // `quantity` is whole square metres on a line the catalogue prices by area,
-  // and `size` is the measurement it was worked out from
-  const [orderItems, setOrderItems] = useState<{ name: string; service_type: string; quantity: number; price: number; size?: string }[]>([])
+  // `quantity` is pieces - one rug is one piece whatever its size. On a line the
+  // catalogue prices by area, `area_m2` carries the measurement to the centimetre
+  // and `size` is the length and width it was worked out from. The money is
+  // price x area x pieces, which is what _price_items does on the server.
+  const [orderItems, setOrderItems] = useState<{ name: string; service_type: string; quantity: number; price: number; size?: string; area_m2?: number }[]>([])
   const [pick, setPick] = useState<{ item_type: string; service_type: string; quantity: number; len: string; wid: string }>({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
   const [page, setPage] = useState(0)
   const [totalCount, setTotalCount] = useState(0)
@@ -380,8 +382,16 @@ export default function OrdersPage() {
 
   // Itemised order builder (dashboard-created orders): distinct item types, the services
   // priced for a chosen item, and the running totals.
-  const orderSubtotal = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0)
-  const orderCount = orderItems.reduce((sum, i) => sum + i.quantity, 0)
+  // Billable units on a line: its area times its pieces, or just its pieces.
+  const unitsOf = (i: { quantity: number; area_m2?: number }) => (i.area_m2 ?? 1) * i.quantity
+  // Rounded per line and then summed, exactly as _price_items does, so the
+  // figure the staff see here is the figure the server stores.
+  const lineTotal = (i: { price: number; quantity: number; area_m2?: number }) =>
+    Math.round(i.price * unitsOf(i) * 100) / 100
+  const orderSubtotal = orderItems.reduce((sum, i) => sum + lineTotal(i), 0)
+  // The minimum-order rule and the subscription allowance count units, not
+  // pieces - a rug has always counted there as its square metres rounded up.
+  const orderCount = orderItems.reduce((sum, i) => sum + Math.ceil(unitsOf(i)), 0)
 
   // نفس حساب التطبيق بالحرف: السيرفر بيسعّر الأصناف من جديد وبيرجّع الخصم
   // الخصم اليدوي: مبلغ زي ما هو، أو نسبة من قيمة الخدمات (التوصيل بره زي الحملات).
@@ -393,7 +403,12 @@ export default function OrdersPage() {
     return Math.round(Math.min(amount, orderSubtotal) * 100) / 100
   })()
 
-  const promoKey = JSON.stringify(orderItems.map(i => ({ name: i.name, service_type: i.service_type, quantity: i.quantity })))
+  // area_m2 goes with it: without it the server prices the cart by the piece and
+  // the campaign discount comes back worked out on a total that is not the total.
+  const promoKey = JSON.stringify(orderItems.map(i => ({
+    name: i.name, service_type: i.service_type, quantity: i.quantity,
+    ...(i.area_m2 ? { area_m2: i.area_m2 } : {}),
+  })))
 
   // خصم الحملة اللي هيتحفظ فعلاً: اللي السيرفر حسبه، أو اللي الموظف كتبه بدله.
   const promoAuto = autoPromo?.discount ?? 0
@@ -431,38 +446,54 @@ export default function OrdersPage() {
     if (!pick.item_type || !pick.service_type) { toast('اختر نوع القطعة ونوع الخدمة', 'error'); return }
     const row = prices.find(p => p.item_type === pick.item_type && p.service_type === pick.service_type)
     if (!row) { toast('لا يوجد سعر لهذه القطعة والخدمة', 'error'); return }
-    // A rug is charged by the whole square metre, rounded up, so the staff type
-    // the measurement and the area follows from it — the same rule the customer
-    // app applies, or the two would disagree on the same rug.
+    // The staff type the measurement and the area follows from it, to the
+    // centimetre. It is not rounded up any more: a 2.2 x 1.1 rug is 2.42 m2 and
+    // is charged for 2.42, which is the same thing the customer app now sends.
     const bySqm = row.unit === 'sqm'
     const byMetre = row.unit === 'meter'
-    let qty = Math.max(1, pick.quantity || 1)
+    const qty = Math.max(1, pick.quantity || 1)
     let size: string | undefined
+    let area: number | undefined
     if (bySqm || byMetre) {
       const l = parseFloat(pick.len), w = parseFloat(pick.wid)
       if (!(l > 0 && l <= 30 && (!bySqm || (w > 0 && w <= 30)))) {
         toast(bySqm ? 'اكتب طول وعرض القطعة بالمتر' : 'اكتب عرض الستارة بالمتر', 'error'); return
       }
-      qty = Math.max(1, Math.ceil(bySqm ? l * w : l))
+      area = Math.round((bySqm ? l * w : l) * 100) / 100
+      if (!(area > 0)) { toast('المقاس مش مظبوط', 'error'); return }
       size = bySqm
         ? `${Math.round(l * 100) / 100}×${Math.round(w * 100) / 100}`
         : `${Math.round(l * 100) / 100}`
     }
-    if (qty > 500) { toast('المساحة أكبر من اللي الطلب الواحد يشيله', 'error'); return }
+    // The server refuses a line over 500 billable units, so refuse it here with
+    // something the staff can read instead of letting the order fail on save.
+    const addUnits = (area ?? 1) * qty
+    if (addUnits > 500) { toast('المساحة أكبر من اللي الطلب الواحد يشيله', 'error'); return }
     setOrderItems(prev => {
+      // Same item, same service, same measurement: one line, more pieces.
       const idx = prev.findIndex(i => i.name === pick.item_type && i.service_type === pick.service_type && i.size === size)
       if (idx >= 0) {
+        const merged = prev[idx].quantity + qty
+        if ((area ?? 1) * merged > 500) { toast('المساحة أكبر من اللي الطلب الواحد يشيله', 'error'); return prev }
         const next = [...prev]
-        next[idx] = { ...next[idx], quantity: Math.min(500, next[idx].quantity + qty) }
+        next[idx] = { ...next[idx], quantity: merged }
         return next
       }
-      return [...prev, { name: pick.item_type, service_type: pick.service_type, quantity: qty, price: row.price, ...(size ? { size } : {}) }]
+      return [...prev, { name: pick.item_type, service_type: pick.service_type, quantity: qty, price: row.price, ...(size ? { size } : {}), ...(area ? { area_m2: area } : {}) }]
     })
     setPick({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
   }
 
+  // Pieces, not metres. The - and + used to move a rug's square metres while the
+  // measurement printed beside it stayed put, so the line read 2.5x3 and charged
+  // for seven. A rug is one piece; pressing + means a second rug the same size.
   function updateOrderItemQty(i: number, delta: number) {
-    setOrderItems(prev => prev.map((it, idx) => idx === i ? { ...it, quantity: Math.min(500, Math.max(1, it.quantity + delta)) } : it))
+    setOrderItems(prev => prev.map((it, idx) => {
+      if (idx !== i) return it
+      const q = Math.max(1, it.quantity + delta)
+      if ((it.area_m2 ?? 1) * q > 500) return it
+      return { ...it, quantity: q }
+    }))
   }
   function removeOrderItem(i: number) {
     setOrderItems(prev => prev.filter((_, idx) => idx !== i))
@@ -820,8 +851,10 @@ export default function OrdersPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-3 text-gray-500">
-                        <span className="text-xs">{item.size ? `${item.quantity} ${/[x\u00d7*]/.test(item.size) ? 'م²' : 'م'}` : `×${item.quantity}`}</span>
-                        <span className="font-semibold text-gray-700">{(item.price * item.quantity).toFixed(2)} ج.م</span>
+                        <span className="text-xs">{item.area_m2
+                          ? `${unitsOf(item)} ${/[x×*]/.test(item.size ?? '') ? 'م²' : 'م'}${item.quantity > 1 ? ` (${item.quantity} قطع)` : ''}`
+                          : item.size ? `${item.quantity} ${/[x×*]/.test(item.size) ? 'م²' : 'م'}` : `×${item.quantity}`}</span>
+                        <span className="font-semibold text-gray-700">{lineTotal(item).toFixed(2)} ج.م</span>
                       </div>
                     </div>
                   ))}
@@ -948,13 +981,18 @@ export default function OrdersPage() {
       <Modal open={!!itemsEdit} onClose={() => setItemsEdit(null)}
         title={`تعديل قطع الطلب ${itemsEdit?.order?.order_number ?? ''}`}>
         {itemsEdit && (() => {
-          const newSub = itemsEdit.items.reduce((s, i) => s + i.price * i.quantity, 0)
+          const newSub = itemsEdit.items.reduce((s, i) => s + lineTotal(i), 0)
           const fee = Number(itemsEdit.order.delivery_fee) || 0
           const oldSub = Number(itemsEdit.order.subtotal) || 0
           const oldTotal = Number(itemsEdit.order.total) || 0
-          const count = itemsEdit.items.reduce((s, i) => s + i.quantity, 0)
+          const count = itemsEdit.items.reduce((s, i) => s + Math.ceil(unitsOf(i)), 0)
+          // العدد هنا قطع؛ سطر بمقاس بيزيد قطعة تانية بنفس المقاس
           const setQty = (idx: number, q: number) => setItemsEdit(st => st && ({
-            ...st, items: st.items.map((it, i) => i === idx ? { ...it, quantity: Math.max(1, q) } : it),
+            ...st, items: st.items.map((it, i) => {
+              if (i !== idx) return it
+              const next = Math.max(1, q)
+              return unitsOf({ ...it, quantity: next }) > 500 ? it : { ...it, quantity: next }
+            }),
           }))
           return (
             <div className="space-y-3">
@@ -966,6 +1004,7 @@ export default function OrdersPage() {
                       <span className="text-[10px] text-gray-400">
                         {SERVICE_TYPE_LABELS[it.service_type as ServiceType] ?? it.service_type}
                         {' · '}{it.price} ج.م
+                        {it.area_m2 ? ` × ${unitsOf(it)} ${/[x×*]/.test(it.size ?? '') ? 'م²' : 'م'}` : ''}
                       </span>
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
@@ -976,7 +1015,7 @@ export default function OrdersPage() {
                         className="w-7 h-7 rounded-lg bg-surface-muted text-gray-600 font-bold">+</button>
                     </div>
                     <span className="w-20 text-left text-sm font-semibold shrink-0">
-                      {(it.price * it.quantity).toFixed(2)}
+                      {lineTotal(it).toFixed(2)}
                     </span>
                     <button type="button" title="شيل الصنف"
                       onClick={() => setItemsEdit(st => st && ({ ...st, items: st.items.filter((_, j) => j !== i) }))}
@@ -1088,7 +1127,13 @@ export default function OrdersPage() {
                         {it.size && <span className="text-[10px] text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded whitespace-nowrap">{it.size} م</span>}
                         <span className="text-[10px] text-gray-400 bg-surface-muted px-1.5 py-0.5 rounded">{SERVICE_TYPE_LABELS[it.service_type as ServiceType] ?? it.service_type}</span>
                       </div>
-                      <span className="text-[11px] text-gray-400">{it.price} ج.م × {it.quantity}{it.size ? (/[x\u00d7*]/.test(it.size) ? ' م²' : ' م') : ''} = {(it.price * it.quantity).toFixed(2)} ج.م</span>
+                      <span className="text-[11px] text-gray-400">
+                        {/* المساحة بتتحط هنا بالكسر زي ما هي، والضرب مكتوب كامل
+                            عشان الموظف يشوف الرقم جه منين قبل ما يحفظ */}
+                        {it.price} ج.م × {it.area_m2
+                          ? `${it.area_m2} ${/[x×*]/.test(it.size ?? '') ? 'م²' : 'م'}${it.quantity > 1 ? ` × ${it.quantity}` : ''}`
+                          : it.quantity} = {lineTotal(it).toFixed(2)} ج.م
+                      </span>
                     </div>
                     <div className="flex items-center gap-1 flex-none">
                       <button type="button" onClick={() => updateOrderItemQty(i, -1)} className="w-7 h-7 rounded-lg bg-surface-muted text-gray-600 hover:bg-surface-border flex items-center justify-center">−</button>
@@ -1115,9 +1160,10 @@ export default function OrdersPage() {
                 const bySqm = row?.unit === 'sqm'
                 const measured = bySqm || row?.unit === 'meter'
                 const l = parseFloat(pick.len), w = parseFloat(pick.wid)
+                // بالكسر زي ما الموظف كتبه — من غير تقريب لفوق
                 const area = bySqm
-                  ? (l > 0 && w > 0 ? Math.max(1, Math.ceil(l * w)) : 0)
-                  : (l > 0 ? Math.max(1, Math.ceil(l)) : 0)
+                  ? (l > 0 && w > 0 ? Math.round(l * w * 100) / 100 : 0)
+                  : (l > 0 ? Math.round(l * 100) / 100 : 0)
                 const uLabel = bySqm ? 'م²' : 'م'
                 return (
                   <>
@@ -1135,7 +1181,7 @@ export default function OrdersPage() {
                         </div>
                         )}
                         <div className="pb-2.5 text-xs font-semibold text-gray-600 whitespace-nowrap">
-                          {area > 0 ? `= ${area} ${uLabel} · ${(area * (row?.price ?? 0)).toFixed(2)} ج.م` : `= — ${uLabel}`}
+                          {area > 0 ? `= ${area} ${uLabel} · ${(Math.round(area * (row?.price ?? 0) * 100) / 100).toFixed(2)} ج.م` : `= — ${uLabel}`}
                         </div>
                       </div>
                     )}

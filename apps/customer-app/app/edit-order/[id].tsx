@@ -39,28 +39,46 @@ const SERVICE_IMG: Record<string, any> = {
 type OrderItem = {
   name: string
   service_type: string
-  /** pieces — or whole square metres on a line the catalogue prices by area */
+  /** pieces. A rug is one piece whatever its size. */
   quantity: number
   price: number
   size?: string
-  area?: number
+  /** m² (or running metres) of ONE piece that size, to the centimetre */
+  area_m2?: number
 }
 
-/** A saved order keeps the measurement but not the per-piece area, so it is
- *  worked back out of the size the same way the picker rounded it. */
-function areaOfSize(size?: string | null) {
-  const { l, w } = parseSize(size)
-  // "2x3" is an area; a bare "3" is a length, which is its own quantity
-  const a = Math.ceil(w ? parseFloat(l) * parseFloat(w) : parseFloat(l))
-  return Number.isFinite(a) && a > 0 ? a : 0
-}
-/** true when the stored size names two sides, so the quantity is square metres */
+/** true when the stored size names two sides, so the measurement is an area */
 const isArea = (size?: string | null) => /[x×*]/.test(size ?? '')
-const stepOf = (item: OrderItem) => (item.area && item.area > 0 ? item.area : areaOfSize(item.size))
-const piecesOf = (item: OrderItem) => {
-  const st = stepOf(item)
-  return st > 0 ? Math.max(1, Math.round(item.quantity / st)) : item.quantity
+
+/**
+ * An order placed before rugs were charged by their real area stored the line's
+ * quantity as its total square metres, rounded up, with no area of its own. Read
+ * as-is it would look like a pile of pieces and reprice to many times the money
+ * the customer agreed to, so it is converted on the way in. The area is worked
+ * back out of the stored measurement exactly as that version rounded it, which
+ * keeps the line at the price the order already carries.
+ */
+function normaliseItem(raw: any): OrderItem {
+  const { area: legacyArea, ...rest } = raw ?? {}
+  const item = rest as OrderItem
+  if (item.area_m2 && item.area_m2 > 0) return item
+  const { l, w } = parseSize(item.size)
+  const oldArea = Number(legacyArea) > 0
+    ? Number(legacyArea)
+    : Math.ceil(w ? parseFloat(l) * parseFloat(w) : parseFloat(l))
+  if (!Number.isFinite(oldArea) || oldArea <= 0) return item
+  return {
+    ...item,
+    quantity: Math.max(1, Math.round((Number(item.quantity) || 0) / oldArea)),
+    area_m2: oldArea,
+  }
 }
+
+/** Billable units on a line: its measurement times its pieces, or just its pieces. */
+const unitsOf = (i: { quantity: number; area_m2?: number }) => (i.area_m2 ?? 1) * i.quantity
+/** Rounded per line, exactly as _price_items does on the server. */
+const lineTotal = (i: OrderItem) => Math.round(i.price * unitsOf(i) * 100) / 100
+const piecesOf = (item: OrderItem) => Math.max(1, item.quantity)
 
 export default function EditOrderScreen() {
   const b = useBrand()
@@ -95,7 +113,7 @@ export default function EditOrderScreen() {
 
     if (orderRes.data) {
       setOrder(orderRes.data)
-      setCart(orderRes.data.items ?? [])
+      setCart(((orderRes.data.items ?? []) as any[]).map(normaliseItem))
       // Start on the order's own service so its items are front and centre.
       const svc = orderRes.data.service_type || (orderRes.data.items ?? [])[0]?.service_type || ''
       if (svc) setSelectedService(svc)
@@ -162,13 +180,13 @@ export default function EditOrderScreen() {
 
   const removeFromCart = (index: number) => setCart(cart.filter((_, i) => i !== index))
 
-  /** `delta` is in pieces; a by-area line moves by one whole piece's area. */
+  /** `delta` is in pieces. A second rug the same size is one more piece. */
   const updateQty = (index: number, delta: number) => {
     setCart(prev => prev.map((item, i) => {
       if (i !== index) return item
-      const step = stepOf(item) || 1
-      const newQty = item.quantity + delta * step
-      return newQty < 1 || newQty > 500 ? item : { ...item, quantity: newQty }
+      const newQty = item.quantity + delta
+      if (newQty < 1 || unitsOf({ ...item, quantity: newQty }) > 500) return item
+      return { ...item, quantity: newQty }
     }))
   }
 
@@ -182,7 +200,7 @@ export default function EditOrderScreen() {
       const rest = target.index !== null ? prev.filter((_, i) => i !== target.index) : prev
       const line: OrderItem = {
         name: target.itemType, service_type: selectedService,
-        quantity: area * count, price: unitPrice, size, area,
+        quantity: count, price: unitPrice, size, area_m2: area,
       }
       const same = rest.findIndex(c => c.name === line.name && c.service_type === line.service_type && c.size === line.size)
       if (same >= 0) {
@@ -194,8 +212,9 @@ export default function EditOrderScreen() {
     })
   }
 
-  const totalPrice = cart.reduce((sum, item) => sum + item.price * item.quantity, 0)
-  const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0)
+  const totalPrice = cart.reduce((sum, item) => sum + lineTotal(item), 0)
+  // Units, not pieces — the server counts a plan's allowance the same way.
+  const totalItems = cart.reduce((sum, item) => sum + Math.ceil(unitsOf(item)), 0)
 
   const fee = order ? (order.delivery_fee ?? 0) : 0
   const isSubOrder = !!order?.subscription_id
@@ -216,7 +235,7 @@ export default function EditOrderScreen() {
           const overflow = totalItems - available
           const overflowPrice = cart.slice().reverse().reduce((acc: { remaining: number; total: number }, item) => {
             if (acc.remaining <= 0) return acc
-            const take = Math.min(item.quantity, acc.remaining)
+            const take = Math.min(Math.ceil(unitsOf(item)), acc.remaining)
             return { remaining: acc.remaining - take, total: acc.total + take * item.price }
           }, { remaining: overflow, total: 0 }).total
           showAlert({
@@ -260,7 +279,10 @@ export default function EditOrderScreen() {
     // The server re-prices the items, adjusts the plan balance and works out any amount still due.
     const { data: result, error } = await supabase.rpc('edit_order_items', {
       p_order_id: id,
-      p_items: cart.map(i => ({ name: i.name, service_type: i.service_type, quantity: i.quantity, size: i.size ?? null })),
+      p_items: cart.map(i => ({
+        name: i.name, service_type: i.service_type, quantity: i.quantity,
+        size: i.size ?? null, ...(i.area_m2 ? { area_m2: i.area_m2 } : {}),
+      })),
     })
 
     if (error || !result) {
@@ -356,7 +378,6 @@ export default function EditOrderScreen() {
         <Card style={n.card}>
           <Text style={[n.eyebrow, { color: b.muted }]}>{isEn ? `Items (${totalItems})` : `القطع (${totalItems})`}</Text>
           {cart.map((item, i) => {
-            const step = stepOf(item)
             const pieces = piecesOf(item)
             return (
               <View key={i} style={[n.item, i > 0 && { borderTopWidth: 1, borderTopColor: b.divider }]}>
@@ -366,12 +387,13 @@ export default function EditOrderScreen() {
                     {itemName(item.name)}{item.size ? ` · ${item.size} ${isEn ? 'm' : 'م'}` : ''} — {serviceLabel(item.service_type)}
                   </Text>
                   <Text style={[n.itemSub, { color: b.muted }]}>
-                    {item.quantity}{step > 0 ? ` ${isArea(item.size) ? (isEn ? 'm²' : 'م²') : (isEn ? 'm' : 'م')}` : ''} × {money(item.price)} = {money(item.quantity * item.price)} {cur}
+                    {item.area_m2 ? unitsOf(item) : item.quantity}{item.area_m2 ? ` ${isArea(item.size) ? (isEn ? 'm²' : 'م²') : (isEn ? 'm' : 'م')}` : ''} × {money(item.price)} = {money(lineTotal(item))} {cur}
                   </Text>
                 </View>
                 <Stepper
                   qty={pieces}
-                  onMinus={() => { if (step > 0 && pieces <= 1) removeFromCart(i); else updateQty(i, -1) }}
+                  // سطر بمقاس: آخر قطعة + ناقص = شيل السطر. بند بالقطعة بيقف عند ١ زي ما كان.
+                  onMinus={() => { if (item.area_m2 && pieces <= 1) removeFromCart(i); else updateQty(i, -1) }}
                   onPlus={() => updateQty(i, 1)}
                   onRemove={() => removeFromCart(i)}
                 />
