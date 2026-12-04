@@ -115,6 +115,45 @@ function fromPlusCode(raw: string): { lat: number; lng: number } | null {
   return best ? best.p : null
 }
 
+/**
+ * لينك «اتجاهات» (Directions).
+ *
+ * ده أخطر نوع، لأنه مليان إحداثيات وأغلطها هي اللي الأنماط العامة بتلاقيها
+ * الأول: الـ@ بتاعة الكاميرا (ممكن تبعد كيلومترات عن الوجهة) ونقطة البداية
+ * (saddr — مكان العميل وهو بيعمل الاتجاهات، مش عنوانه). فبناخد الوجهة
+ * لوحدها، وإلا نرفض. حفظ نقطة غلط أسوأ بكتير من إن اللينك ما يتقراش:
+ * السواق بيروح مكان تاني والعميل مستني.
+ */
+function isDirections(u: string): boolean {
+  return /\/(dir|directions)\//i.test(u) || /[?&](daddr|saddr)=/i.test(u)
+}
+
+function fromDirections(u: string): { lat: number; lng: number } | null {
+  // آخر رحلة في اللينك هي الوجهة النهائية. !1d طول و!2d عرض — بالعكس.
+  const legs = [...u.matchAll(/!2m2!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)/g)]
+  if (legs.length) {
+    const last = legs[legs.length - 1]
+    const lng = parseFloat(last[1])
+    const lat = parseFloat(last[2])
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng }
+  }
+  // وإلا تكون الوجهة نفسها مكتوبة إحداثيات في آخر جزء مفيد من المسار
+  const segs = u.split('?')[0].split('/').filter(Boolean)
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = decodeURIComponent(segs[i])
+    if (seg.startsWith('@') || seg.startsWith('data=')) continue
+    const c = seg.match(/^(-?\d+\.\d+),\s*(-?\d+\.\d+)$/)
+    if (c) {
+      const lat = parseFloat(c[1])
+      const lng = parseFloat(c[2])
+      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng }
+    }
+    // آخر جزء مفيد مش إحداثيات، يعني الوجهة اسم مكان مش نقطة
+    break
+  }
+  return null
+}
+
 export async function POST(req: NextRequest) {
   let raw = ''
   try {
@@ -149,8 +188,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'اللينك لازم يكون من جوجل مابس' }, { status: 400 })
   }
 
+  // لينك الاتجاهات بيتقرا بقواعده لوحده ومابيعديش على الأنماط العامة خالص،
+  // عشان ما ناخدش الكاميرا ولا نقطة البداية بالغلط.
+  let sawDirections = false
+  const read = (u: string) => {
+    if (!isDirections(u)) return extract(u)
+    sawDirections = true
+    return fromDirections(u)
+  }
+
   // الإحداثيات ممكن تكون في اللينك نفسه
-  const direct = extract(target.toString())
+  const direct = read(target.toString())
   if (direct) return NextResponse.json(direct)
 
   // وإلا نتبع التحويلة مرة واحدة ونقرا العنوان اللي راح له
@@ -164,19 +212,37 @@ export async function POST(req: NextRequest) {
     })
     clearTimeout(timer)
 
-    const fromFinal = extract(res.url)
+    const fromFinal = read(res.url)
     if (fromFinal) return NextResponse.json(fromFinal)
 
-    // آخر محاولة: جوجل بيحط الإحداثيات في الصفحة نفسها
     const html = (await res.text()).slice(0, 200_000)
-    const fromHtml = extract(html)
-    if (fromHtml) return NextResponse.json(fromHtml)
 
-    // لينك «مكان» مافيهوش إحداثيات خالص، بس فيه الـPlus Code
-    const fromCode = fromPlusCode(res.url) ?? fromPlusCode(html)
-    if (fromCode) return NextResponse.json({ ...fromCode, approx: true })
+    // الصفحة بتاعة لينك الاتجاهات مالهاش لازمة: الوجهة مكتوبة فيها 0.0,0.0
+    // وجوجل بيحسبها بالجافاسكريبت في المتصفح بس. ومافيش فايدة من تمشيط
+    // الصفحة بالأنماط العامة، لأن اللي هتلاقيه هو الكاميرا أو نقطة البداية.
+    if (!sawDirections) {
+      // آخر محاولة: جوجل بيحط الإحداثيات في الصفحة نفسها
+      const fromHtml = extract(html)
+      if (fromHtml) return NextResponse.json(fromHtml)
+
+      // لينك «مكان» مافيهوش إحداثيات خالص، بس فيه الـPlus Code
+      const fromCode = fromPlusCode(res.url) ?? fromPlusCode(html)
+      if (fromCode) return NextResponse.json({ ...fromCode, approx: true })
+    }
   } catch {
     return NextResponse.json({ error: 'تعذّر فتح اللينك — جرّب تاني' }, { status: 502 })
+  }
+
+  if (sawDirections) {
+    return NextResponse.json(
+      {
+        error:
+          'ده لينك «اتجاهات» ومافيهوش إحداثيات الوجهة. افتحه في كروم على الكمبيوتر، ' +
+          'استنى اللينك اللي فوق يطوّل، وانسخه ولزقه هنا تاني. أو اطلب من العميل ' +
+          'يبعت «مشاركة الموقع» بدل الاتجاهات.',
+      },
+      { status: 422 },
+    )
   }
 
   return NextResponse.json(
