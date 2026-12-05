@@ -19,3 +19,6 @@ serviceAccountKey.json
 
 # Store-review demo account, submitted to Apple and Google but not kept in the repo
 docs/review-account.local.md
+
+# نسخ احتياطية فيها بيانات عملاء — متترفعش
+backups/
