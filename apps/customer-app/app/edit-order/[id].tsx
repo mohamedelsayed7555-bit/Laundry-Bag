@@ -98,7 +98,7 @@ export default function EditOrderScreen() {
   const [categories, setCategories] = useState<any[]>([])
   const [selectedService, setSelectedService] = useState('')
   const [activeCatId, setActiveCatId] = useState<string | null>(null)
-  const [sizeFor, setSizeFor] = useState<{ itemType: string; index: number | null } | null>(null)
+  const [sizeFor, setSizeFor] = useState<{ itemType: string; index: number | null; service?: string } | null>(null)
 
   useEffect(() => {
     loadData()
@@ -193,13 +193,15 @@ export default function EditOrderScreen() {
   const handleSizePick = ({ size, area, count }: SizePick) => {
     const target = sizeFor
     setSizeFor(null)
-    if (!target || !selectedService) return
-    const unitPrice = getPrice(target.itemType, selectedService)
+    // سطر بيتعدّل بيفضل على خدمته هو، مش على التبويب المفتوح دلوقتي
+    const svc = target?.service ?? selectedService
+    if (!target || !svc) return
+    const unitPrice = getPrice(target.itemType, svc)
     if (unitPrice === 0) return
     setCart(prev => {
       const rest = target.index !== null ? prev.filter((_, i) => i !== target.index) : prev
       const line: OrderItem = {
-        name: target.itemType, service_type: selectedService,
+        name: target.itemType, service_type: svc,
         quantity: count, price: unitPrice, size, area_m2: area,
       }
       const same = rest.findIndex(c => c.name === line.name && c.service_type === line.service_type && c.size === line.size)
@@ -382,14 +384,35 @@ export default function EditOrderScreen() {
             return (
               <View key={i} style={[n.item, i > 0 && { borderTopWidth: 1, borderTopColor: b.divider }]}>
                 <View style={[n.thumb, { backgroundColor: b.iconTile }]}><Shirt size={18} color={b.accentIcon} /></View>
-                <View style={n.itemInfo}>
-                  <Text style={[n.itemName, { color: b.ink }]} numberOfLines={1}>
-                    {itemName(item.name)}{item.size ? ` · ${item.size} ${isEn ? 'm' : 'م'}` : ''} — {serviceLabel(item.service_type)}
-                  </Text>
-                  <Text style={[n.itemSub, { color: b.muted }]}>
-                    {item.area_m2 ? unitsOf(item) : item.quantity}{item.area_m2 ? ` ${isArea(item.size) ? (isEn ? 'm²' : 'م²') : (isEn ? 'm' : 'م')}` : ''} × {money(item.price)} = {money(lineTotal(item))} {cur}
-                  </Text>
-                </View>
+                {/* سطر ليه مقاس: دوسة عليه بتفتح شاشة المقاس بأرقامه عشان
+                    المقاس نفسه يتعدّل، مش القطع بس */}
+                {item.area_m2 ? (
+                  <TouchableOpacity
+                    style={n.itemInfo}
+                    onPress={() => setSizeFor({ itemType: item.name, index: i, service: item.service_type })}
+                    accessibilityRole="button"
+                    accessibilityLabel={isEn ? 'Change the size' : 'غيّر المقاس'}
+                  >
+                    <Text style={[n.itemName, { color: b.ink }]} numberOfLines={1}>
+                      {itemName(item.name)}{item.size ? ` · ${item.size} ${isEn ? 'm' : 'م'}` : ''} — {serviceLabel(item.service_type)}
+                    </Text>
+                    <Text style={[n.itemSub, { color: b.muted }]}>
+                      {unitsOf(item)} {isArea(item.size) ? (isEn ? 'm²' : 'م²') : (isEn ? 'm' : 'م')} × {money(item.price)} = {money(lineTotal(item))} {cur}
+                    </Text>
+                    <Text style={[n.itemSub, { color: b.primary }]}>
+                      {isEn ? 'Tap to change the size' : 'دوس لتغيير المقاس'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={n.itemInfo}>
+                    <Text style={[n.itemName, { color: b.ink }]} numberOfLines={1}>
+                      {itemName(item.name)} — {serviceLabel(item.service_type)}
+                    </Text>
+                    <Text style={[n.itemSub, { color: b.muted }]}>
+                      {item.quantity} × {money(item.price)} = {money(lineTotal(item))} {cur}
+                    </Text>
+                  </View>
+                )}
                 <Stepper
                   qty={pieces}
                   // سطر بمقاس: آخر قطعة + ناقص = شيل السطر. بند بالقطعة بيقف عند ١ زي ما كان.
@@ -556,8 +579,8 @@ export default function EditOrderScreen() {
       <SizeSheet
         visible
         itemName={itemName(sizeFor.itemType)}
-        unitPrice={getPrice(sizeFor.itemType, selectedService)}
-        unit={getUnit(sizeFor.itemType, selectedService) === 'meter' ? 'meter' : 'sqm'}
+        unitPrice={getPrice(sizeFor.itemType, sizeFor.service ?? selectedService)}
+        unit={getUnit(sizeFor.itemType, sizeFor.service ?? selectedService) === 'meter' ? 'meter' : 'sqm'}
         initial={sizeFor.index !== null && cart[sizeFor.index]
           ? { size: cart[sizeFor.index].size, count: piecesOf(cart[sizeFor.index]) }
           : null}

@@ -82,6 +82,10 @@ export default function OrdersPage() {
   const [promoOverride, setPromoOverride] = useState<string | null>(null)
   // تعديل قطع طلب قائم — مسموح لحد قبل «جاري المعالجة»، والسيرفر بيفرض نفس الشرط
   const [itemsEdit, setItemsEdit] = useState<{ order: any; items: any[] } | null>(null)
+  // محرّر السطر في شاشة تعديل القطع. idx = null يعني إضافة، ورقم يعني تعديل
+  // السطر ده في مكانه — بالنوع والمقاس وعدد القطع.
+  const EPICK0 = { idx: null as number | null, item_type: '', service_type: '', quantity: 1, len: '', wid: '' }
+  const [ePick, setEPick] = useState(EPICK0)
   const [savingItems, setSavingItems] = useState(false)
   const [payFilter, setPayFilter] = useState('all')
   const [datePreset, setDatePreset] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all')
@@ -289,6 +293,7 @@ export default function OrdersPage() {
   }
 
   function openItemsEdit(order: any) {
+    setEPick(EPICK0)
     setItemsEdit({
       order,
       items: (Array.isArray(order.items) ? order.items : []).map((i: any) => ({ ...i })),
@@ -301,7 +306,8 @@ export default function OrdersPage() {
     if (items.length === 0) { toast('الطلب لازم يفضل فيه قطعة على الأقل', 'error'); return }
 
     const before = Number(order.total) || 0
-    const after = items.reduce((s, i) => s + i.price * i.quantity, 0)
+    // بالمساحة زي السيرفر بالظبط — من غيرها السجادة بتتحسب متر واحد في المعاينة
+    const after = items.reduce((s, i) => s + lineTotal(i), 0)
       + (Number(order.delivery_fee) || 0)
     // قفزة كبيرة غالبًا غلطة في العدد — نسأل قبل ما نحفظ
     const jump = after - before
@@ -318,6 +324,9 @@ export default function OrdersPage() {
       p_items: items.map(i => ({
         name: i.name, service_type: i.service_type, quantity: i.quantity,
         ...(i.size ? { size: i.size } : {}),
+        // من غير المساحة السيرفر بيسعّر السطر قطعة واحدة: سجادة ٢.٤٢م² كانت
+        // بترجع ٤٠ ج بدل ٩٦.٨٠ مع أي تعديل، حتى لو التعديل على صنف تاني خالص
+        ...(i.area_m2 ? { area_m2: i.area_m2 } : {}),
       })),
       p_as_staff: true,
     })
@@ -482,6 +491,57 @@ export default function OrdersPage() {
       return [...prev, { name: pick.item_type, service_type: pick.service_type, quantity: qty, price: row.price, ...(size ? { size } : {}), ...(area ? { area_m2: area } : {}) }]
     })
     setPick({ item_type: '', service_type: '', quantity: 1, len: '', wid: '' })
+  }
+
+  /** "2.2×1.1" → {len:"2.2", wid:"1.1"} — عشان نرجّع المقاس القديم في الخانات */
+  function splitSize(sz?: string) {
+    const m = String(sz ?? '').match(/^\s*([0-9.]+)\s*(?:[x×*]\s*([0-9.]+))?\s*$/)
+    return m ? { len: m[1], wid: m[2] ?? '' } : { len: '', wid: '' }
+  }
+
+  // نفس تحقّقات addPickToOrder بالحرف، بس بتكتب في سطور شاشة التعديل. ولو
+  // ePick.idx مش null بتحطّ السطر مكانه بدل ما تضيف سطر جديد.
+  function applyEPick() {
+    if (!itemsEdit) return
+    if (!ePick.item_type || !ePick.service_type) { toast('اختر نوع القطعة ونوع الخدمة', 'error'); return }
+    const row = prices.find(p => p.item_type === ePick.item_type && p.service_type === ePick.service_type)
+    if (!row) { toast('لا يوجد سعر لهذه القطعة والخدمة', 'error'); return }
+    const bySqm = row.unit === 'sqm'
+    const byMetre = row.unit === 'meter'
+    const qty = Math.max(1, ePick.quantity || 1)
+    let size: string | undefined
+    let area: number | undefined
+    if (bySqm || byMetre) {
+      const l = parseFloat(ePick.len), w = parseFloat(ePick.wid)
+      if (!(l > 0 && l <= 30 && (!bySqm || (w > 0 && w <= 30)))) {
+        toast(bySqm ? 'اكتب طول وعرض القطعة بالمتر' : 'اكتب عرض الستارة بالمتر', 'error'); return
+      }
+      area = Math.round((bySqm ? l * w : l) * 100) / 100
+      if (!(area > 0)) { toast('المقاس مش مظبوط', 'error'); return }
+      size = bySqm
+        ? `${Math.round(l * 100) / 100}×${Math.round(w * 100) / 100}`
+        : `${Math.round(l * 100) / 100}`
+    }
+    if ((area ?? 1) * qty > 500) { toast('المساحة أكبر من اللي الطلب الواحد يشيله', 'error'); return }
+    const line = {
+      name: ePick.item_type, service_type: ePick.service_type, quantity: qty, price: row.price,
+      ...(size ? { size } : {}), ...(area ? { area_m2: area } : {}),
+    }
+    const at = ePick.idx
+    setItemsEdit(st => {
+      if (!st) return st
+      if (at !== null) return { ...st, items: st.items.map((x, j) => (j === at ? line : x)) }
+      // نفس الصنف ونفس الخدمة ونفس المقاس: سطر واحد وعدد قطع أكتر
+      const same = st.items.findIndex(x =>
+        x.name === line.name && x.service_type === line.service_type && (x.size ?? undefined) === size)
+      if (same >= 0) {
+        const merged = st.items[same].quantity + qty
+        if ((area ?? 1) * merged > 500) return st
+        return { ...st, items: st.items.map((x, j) => (j === same ? { ...x, quantity: merged } : x)) }
+      }
+      return { ...st, items: [...st.items, line] }
+    })
+    setEPick(EPICK0)
   }
 
   // Pieces, not metres. The - and + used to move a rug's square metres while the
@@ -998,7 +1058,8 @@ export default function OrdersPage() {
             <div className="space-y-3">
               <div className="space-y-1.5 max-h-64 overflow-auto">
                 {itemsEdit.items.map((it, i) => (
-                  <div key={i} className="flex items-center gap-2 border border-surface-border rounded-xl px-2.5 py-2">
+                  <div key={i} className={`flex items-center gap-2 border rounded-xl px-2.5 py-2 ${
+                    ePick.idx === i ? 'border-sky-400 bg-sky-50/60' : 'border-surface-border'}`}>
                     <span className="flex-1 min-w-0">
                       <span className="text-sm font-medium block truncate">{it.name}</span>
                       <span className="text-[10px] text-gray-400">
@@ -1017,8 +1078,21 @@ export default function OrdersPage() {
                     <span className="w-20 text-left text-sm font-semibold shrink-0">
                       {lineTotal(it).toFixed(2)}
                     </span>
+                    <button type="button" title="عدّل النوع أو المقاس"
+                      onClick={() => setEPick({
+                        idx: i, item_type: it.name, service_type: it.service_type,
+                        quantity: Math.max(1, Number(it.quantity) || 1), ...splitSize(it.size),
+                      })}
+                      className="p-1 text-sky-600 hover:bg-sky-50 rounded-lg shrink-0">
+                      <Pencil size={14} />
+                    </button>
                     <button type="button" title="شيل الصنف"
-                      onClick={() => setItemsEdit(st => st && ({ ...st, items: st.items.filter((_, j) => j !== i) }))}
+                      onClick={() => {
+                        // شيل سطر بيزحزح الفهارس، فالمحرّر لازم يقفل وإلا
+                        // «احفظ السطر» هتكتب على سطر تاني غير اللي فتحته
+                        setEPick(EPICK0)
+                        setItemsEdit(st => st && ({ ...st, items: st.items.filter((_, j) => j !== i) }))
+                      }}
                       className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg shrink-0">
                       <Trash2 size={14} />
                     </button>
@@ -1027,19 +1101,66 @@ export default function OrdersPage() {
               </div>
 
               <div>
-                <label className="block text-[10px] text-gray-400 mb-1">أضف صنف</label>
-                <ItemPicker prices={prices} value={{ item_type: '', service_type: '' }}
-                  onChange={v => {
-                    if (!v.item_type || !v.service_type) return
-                    const row = prices.find(p => p.item_type === v.item_type && p.service_type === v.service_type)
-                    if (!row) return
-                    setItemsEdit(st => {
-                      if (!st) return st
-                      const at = st.items.findIndex(x => x.name === v.item_type && x.service_type === v.service_type && !x.size)
-                      if (at >= 0) return { ...st, items: st.items.map((x, j) => j === at ? { ...x, quantity: x.quantity + 1 } : x) }
-                      return { ...st, items: [...st.items, { name: v.item_type, service_type: v.service_type, quantity: 1, price: row.price }] }
-                    })
-                  }} />
+                <label className="block text-[10px] text-gray-400 mb-1">
+                  {ePick.idx === null ? 'أضف صنف' : 'تعديل السطر — غيّر النوع أو المقاس'}
+                </label>
+                <div className={`rounded-xl p-2.5 space-y-2 border ${ePick.idx === null
+                  ? 'border-surface-border bg-white' : 'border-sky-300 bg-sky-50/50'}`}>
+                  <ItemPicker prices={prices}
+                    value={{ item_type: ePick.item_type, service_type: ePick.service_type }}
+                    onChange={v => setEPick(st => ({ ...st, item_type: v.item_type, service_type: v.service_type, len: '', wid: '' }))} />
+                  {(() => {
+                    // نفس خانات شاشة إنشاء الطلب بالحرف: الموظف بيكتب المقاس
+                    // والمساحة بتطلع منه بالكسر، والسعر بيتحسب قدامه قبل ما يضيف
+                    const row = prices.find(p => p.item_type === ePick.item_type && p.service_type === ePick.service_type)
+                    const bySqm = row?.unit === 'sqm'
+                    const measured = bySqm || row?.unit === 'meter'
+                    const l = parseFloat(ePick.len), w = parseFloat(ePick.wid)
+                    const area = bySqm
+                      ? (l > 0 && w > 0 ? Math.round(l * w * 100) / 100 : 0)
+                      : (l > 0 ? Math.round(l * 100) / 100 : 0)
+                    const uLabel = bySqm ? 'م²' : 'م'
+                    const qty = Math.max(1, ePick.quantity || 1)
+                    return (
+                      <>
+                        {measured && (
+                          <div className="flex items-end gap-2">
+                            <div className="flex-1">
+                              <label className="block text-[10px] text-gray-400 mb-1">{bySqm ? 'الطول (متر)' : 'عرض الستارة (متر)'}</label>
+                              <input type="number" min={0} max={30} step="0.1" dir="ltr" placeholder="0" className={inputClass}
+                                value={ePick.len} onChange={e => setEPick(st => ({ ...st, len: e.target.value }))} />
+                            </div>
+                            {bySqm && <span className="pb-3 text-gray-400">×</span>}
+                            {bySqm && (
+                              <div className="flex-1">
+                                <label className="block text-[10px] text-gray-400 mb-1">العرض (متر)</label>
+                                <input type="number" min={0} max={30} step="0.1" dir="ltr" placeholder="0" className={inputClass}
+                                  value={ePick.wid} onChange={e => setEPick(st => ({ ...st, wid: e.target.value }))} />
+                              </div>
+                            )}
+                            <div className="pb-2.5 text-xs font-semibold text-gray-600 whitespace-nowrap">
+                              {area > 0
+                                ? `= ${Math.round(area * qty * 100) / 100} ${uLabel} · ${(Math.round(area * qty * (row?.price ?? 0) * 100) / 100).toFixed(2)} ج.م`
+                                : `= — ${uLabel}`}
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex gap-2">
+                          <input type="number" min={1} aria-label="عدد القطع" className={inputClass + ' w-20'}
+                            value={ePick.quantity} onChange={e => setEPick(st => ({ ...st, quantity: Math.max(1, +e.target.value || 1) }))} />
+                          <button type="button" onClick={applyEPick} disabled={!ePick.item_type || !ePick.service_type}
+                            className="flex-1 bg-primary-50 text-primary-600 border border-primary-200 rounded-xl text-sm font-semibold hover:bg-primary-100 disabled:opacity-40">
+                            {ePick.idx === null ? '+ أضف للطلب' : '✓ احفظ السطر'}
+                          </button>
+                          {ePick.idx !== null && (
+                            <button type="button" onClick={() => setEPick(EPICK0)}
+                              className="px-3 border border-surface-border rounded-xl text-sm">إلغاء</button>
+                          )}
+                        </div>
+                      </>
+                    )
+                  })()}
+                </div>
               </div>
 
               <div className="border border-surface-border rounded-xl p-3 text-sm space-y-1 bg-surface-muted/20">
@@ -1061,7 +1182,7 @@ export default function OrdersPage() {
               </div>
 
               <div className="flex gap-2">
-                <button type="button" onClick={() => setItemsEdit(null)}
+                <button type="button" onClick={() => { setEPick(EPICK0); setItemsEdit(null) }}
                   className="flex-1 border border-surface-border rounded-xl py-2.5 text-sm">إلغاء</button>
                 <button type="button" onClick={saveItemsEdit} disabled={savingItems}
                   className="flex-1 bg-navy-900 text-white rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50">
