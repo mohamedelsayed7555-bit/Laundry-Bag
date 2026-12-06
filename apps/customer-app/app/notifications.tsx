@@ -127,11 +127,19 @@ export default function NotificationsScreen() {
     await supabase.from('notifications').update({ read_at: new Date().toISOString() }).in('id', unreadIds)
   }
 
+  // حالة واحدة لكل إشعار: long = كلامه فعلاً أطول من سطرين، open = العميل فتحه.
+  // الاتنين في ستيت واحدة عشان extraData تشوف أي تغيير في الاثنين بمرجع جديد.
+  const [textState, setTextState] = useState<Record<string, { long?: boolean; open?: boolean }>>({})
+  const toggleOpen = (id: string) =>
+    setTextState(prev => ({ ...prev, [id]: { ...prev[id], open: !prev[id]?.open } }))
+
+  /** يرجّع true لو فتح شاشة تانية. مفيش وجهة = نفرد الكلام مكانه. */
   const openNotification = (item: any) => {
     const d = item.data ?? {}
-    if (d.type === 'chat' || d.type === 'message') { if (d.order_id) router.push(`/chat/${d.order_id}`); return }
-    if (d.type === 'subscription' || d.subscription_id) { router.push('/plans'); return }
-    if (d.order_id) router.push(`/order/${d.order_id}`)
+    if (d.type === 'chat' || d.type === 'message') { if (d.order_id) { router.push(`/chat/${d.order_id}`); return true } return false }
+    if (d.type === 'subscription' || d.subscription_id) { router.push('/plans'); return true }
+    if (d.order_id) { router.push(`/order/${d.order_id}`); return true }
+    return false
   }
 
   const renderRow = ({ item: row }: { item: Row }) => {
@@ -142,17 +150,46 @@ export default function NotificationsScreen() {
     const key = item.data?.type ?? item.type ?? ''
     const { Icon, color } = TYPE_LOOK[key] ?? { Icon: Bell, color: '#0EA5E9' }
     const isUnread = !item.read_at
+    const st = textState[item.id] ?? {}
+    const isOpen = !!st.open
     return (
       <TouchableOpacity
-        style={[n.row, { backgroundColor: isUnread ? b.tint : b.card, borderColor: b.cardBorder }]}
-        onPress={() => openNotification(item)}
+        style={[n.row, { backgroundColor: isUnread ? b.tint : b.card, borderColor: b.cardBorder,
+          alignItems: isOpen ? 'flex-start' : 'center' }]}
+        onPress={() => { if (!openNotification(item)) toggleOpen(item.id) }}
         activeOpacity={0.75}
         accessibilityRole="button"
       >
         <View style={[n.icon, { backgroundColor: color + '22' }]}><Icon size={18} color={color} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[n.title, { color: b.ink }]} numberOfLines={1}>{item.title}</Text>
-          {item.body ? <Text style={[n.body, { color: b.muted }]} numberOfLines={2}>{item.body}</Text> : null}
+          <Text style={[n.title, { color: b.ink }]} numberOfLines={isOpen ? undefined : 1}>{item.title}</Text>
+          {item.body ? (
+            <>
+              <Text style={[n.body, { color: b.muted }]} numberOfLines={isOpen ? undefined : 2}>{item.body}</Text>
+              {/* قياس مخفي مرة واحدة بنفس العرض ومن غير قص: منه نعرف لو الكلام
+                  أطول من سطرين بجد، فزر «اقرأ المزيد» ميظهرش على كلام قصير. */}
+              {st.long === undefined ? (
+                <View style={n.measure} pointerEvents="none" accessibilityElementsHidden>
+                  <Text
+                    style={n.body}
+                    onTextLayout={e => {
+                      const over = e.nativeEvent.lines.length > 2
+                      setTextState(prev => (prev[item.id]?.long === undefined
+                        ? { ...prev, [item.id]: { ...prev[item.id], long: over } }
+                        : prev))
+                    }}
+                  >{item.body}</Text>
+                </View>
+              ) : null}
+              {st.long ? (
+                <TouchableOpacity onPress={() => toggleOpen(item.id)} hitSlop={HIT} accessibilityRole="button">
+                  <Text style={[n.more, { color: b.primary }]}>
+                    {isOpen ? (isEn ? 'Show less' : 'أقل') : (isEn ? 'Read more' : 'اقرأ المزيد')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
+          ) : null}
         </View>
         <View style={n.meta}>
           <Text style={[n.time, { color: b.faint }]}>{formatTime(item.created_at)}</Text>
@@ -207,6 +244,7 @@ export default function NotificationsScreen() {
           data={rows}
           keyExtractor={r => r.key}
           renderItem={renderRow}
+          extraData={textState}
           contentContainerStyle={n.list}
           showsVerticalScrollIndicator={false}
         />
@@ -228,6 +266,9 @@ const n = StyleSheet.create({
   icon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 13, fontFamily: F.bold },
   body: { fontSize: 11.5, fontFamily: F.regular, lineHeight: 18, marginTop: 2 },
+  more: { fontSize: 11.5, fontFamily: F.bold, marginTop: 4 },
+  // بيقيس بس — مش مفروض يبان ولا ياخد مساحة ولا يستقبل لمسة
+  measure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
   meta: { alignItems: 'center', gap: 5 },
   time: { fontSize: 10, fontFamily: F.regular },
   dot: { width: 7, height: 7, borderRadius: 4 },
