@@ -571,15 +571,17 @@ export default function OrdersPage() {
     const fee = isWalkin ? 0 : deliveryFeeSetting
     // الخصم على قيمة الخدمات بس — التوصيل بره، زي الحملات بالظبط
     const manual = manualDiscount
-    if (manual > 0 && !form.discount_label.trim()) { toast('اكتب سبب الخصم', 'error'); return }
+    // السبب اختياري. لو الموظف ساب الخانة فاضية بنكتب وصف عام بدل ما
+    // الطلب يفضل من غير أي تفسير للخصم في المالية وفي الفاتورة.
+    const reason = form.discount_label.trim()
     // خصم الحملة بيتطبق لوحده زي ما بيحصل في التطبيق، والخصم اليدوي فوقه
     const promoDisc = promoFinal
     const discount = Math.min(promoDisc + manual, subtotal)
     // النسبة بتتسجّل في السبب عشان تفضل معروفة بعد الحفظ
     const manualLabel = manual > 0
       ? form.discount_kind === 'percent'
-        ? `${form.discount_label.trim()} (${Number(form.discount)}%)`
-        : form.discount_label.trim()
+        ? `${reason || 'خصم يدوي'} (${Number(form.discount)}%)`
+        : (reason || 'خصم يدوي')
       : null
     // لو الموظف غيّر خصم الحملة، الرقمين يفضلوا مكتوبين عشان المالية تعرف
     const promoLabel = promoDisc > 0 && autoPromo
@@ -1386,19 +1388,20 @@ export default function OrdersPage() {
               <input type="number" min={0} max={form.discount_kind === 'percent' ? 100 : orderSubtotal}
                 value={form.discount || ''}
                 onChange={e => setForm({ ...form, discount: Number(e.target.value) || 0 })}
-                className={inputClass + ' w-28'} dir="ltr"
+                className={inputClass + ' flex-1'} dir="ltr"
                 placeholder={form.discount_kind === 'percent' ? 'النسبة' : 'المبلغ'} />
-              <input type="text" value={form.discount_label}
-                onChange={e => setForm({ ...form, discount_label: e.target.value })}
-                className={inputClass + ' flex-1'} placeholder="السبب — مثال: خصم خاص" />
             </div>
+            {/* السبب على سطره عشان يبان ويتكتب فيه براحة — واختياري */}
+            <input type="text" value={form.discount_label}
+              onChange={e => setForm({ ...form, discount_label: e.target.value })}
+              className={inputClass} placeholder="سبب الخصم (اختياري) — مثال: عميل دائم" />
             {form.discount_kind === 'percent' && manualDiscount > 0 && (
               <p className="text-[11px] text-navy-700 font-medium">
                 {Number(form.discount)}% من {orderSubtotal.toFixed(2)} = <b>{manualDiscount.toFixed(2)} ج.م</b>
               </p>
             )}
             <p className="text-[10px] text-gray-400 leading-relaxed">
-              الخصم على قيمة الخدمات بس — رسوم التوصيل مش داخلة. السبب بيظهر للعميل وللسائق.
+              الخصم على قيمة الخدمات بس — رسوم التوصيل مش داخلة. السبب اختياري، ولو كتبته بيظهر للعميل وللسائق.
             </p>
           </div>
           <div>
