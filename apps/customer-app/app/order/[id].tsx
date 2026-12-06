@@ -278,7 +278,24 @@ export default function OrderDetailsScreen() {
   const [showSteps, setShowSteps] = useState(false)
 
   if (loading) return <SkeletonPage />
-  if (!order) return <View style={[n.container, { backgroundColor: b.page }]}><Text style={[n.loadingText, { color: b.muted }]}>{t('orderNotFound')}</Text></View>
+  // الطلب مش موجود (مثلاً إشعار قديم لطلب اتشال). لازم يكون فيه طريقة
+  // يرجع بيها: الإشعار بيفتح الشاشة دي من غير تاريخ، فـ router.back() لوحده
+  // مش بيلاقي حاجة يرجع لها والعميل بيتعلّق في الصفحة.
+  function leave() {
+    if (router.canGoBack()) router.back()
+    else router.replace('/(tabs)/orders')
+  }
+  if (!order) return (
+    <View style={[n.container, { backgroundColor: b.page, paddingTop: insets.top + 8, paddingHorizontal: 16 }]}>
+      <View style={n.header}>
+        <IconButton onPress={leave} label={t('goBack')}><BackIcon color={b.ink} /></IconButton>
+      </View>
+      <Text style={[n.loadingText, { color: b.muted }]}>{t('orderNotFound')}</Text>
+      <View style={{ marginTop: 20, paddingHorizontal: 24 }}>
+        <PrimaryButton title={isEn ? 'My orders' : 'طلباتي'} onPress={() => router.replace('/(tabs)/orders')} />
+      </View>
+    </View>
+  )
 
   const status = statusConfig[order.status] ?? statusConfig.pending
   const canCancel = CANCELLABLE_STATUSES.includes(order.status)
