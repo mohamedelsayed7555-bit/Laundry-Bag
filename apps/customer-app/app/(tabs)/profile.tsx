@@ -81,7 +81,7 @@ export default function ProfileScreen() {
               <Image source={{ uri: profile.avatar_url }} style={[s.avatarImg, { borderColor: b.card }]} />
             ) : (
               <LinearGradient colors={['#38BDF8', '#0284C7']} style={[s.avatarImg, s.avatarFallback, { borderColor: b.card }]}>
-                <Text style={s.avatarText}>{profile?.name?.[0] ?? '؟'}</Text>
+                <Text style={s.avatarText}>{profile?.name?.[0] ?? t('unknownInitial')}</Text>
               </LinearGradient>
             )}
           </LinearGradient>

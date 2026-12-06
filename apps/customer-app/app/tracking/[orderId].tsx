@@ -8,6 +8,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { WebView } from 'react-native-webview'
 import { supabase } from '../../src/lib/supabase'
 import { useLanguage } from '../../src/contexts/LanguageContext'
+import { t as tr } from '../../src/i18n'
 
 function buildFullTrackingMapHTML(driverLat: number, driverLng: number, customerLat?: number, customerLng?: number, driverName?: string) {
   const centerLat = customerLat ? (driverLat + customerLat) / 2 : driverLat
@@ -16,7 +17,7 @@ function buildFullTrackingMapHTML(driverLat: number, driverLng: number, customer
   const customerMarker = customerLat && customerLng
     ? `var custMarker = L.marker([${customerLat}, ${customerLng}], {
         icon: L.divIcon({ className: '', html: '<div style="background:#10b981;width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>', iconSize: [16, 16], iconAnchor: [8, 8] })
-      }).addTo(map).bindPopup('موقعك');`
+      }).addTo(map).bindPopup('${tr('mapYou')}');`
     : ''
   return `<!DOCTYPE html>
 <html><head>
@@ -31,7 +32,7 @@ function buildFullTrackingMapHTML(driverLat: number, driverLng: number, customer
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
   var driverMarker = L.marker([${driverLat}, ${driverLng}], {
     icon: L.divIcon({ className: '', html: '<div style="background:#3b82f6;width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>', iconSize: [18, 18], iconAnchor: [9, 9] })
-  }).addTo(map).bindPopup('${driverName ?? 'السائق'}');
+  }).addTo(map).bindPopup('${driverName ?? tr('mapDriver')}');
   ${customerMarker}
   window.updateDriver = function(lat, lng) {
     driverMarker.setLatLng([lat, lng]);
@@ -208,7 +209,7 @@ export default function TrackingScreen() {
         {order?.driver && (
           <View style={n.driverRow}>
             <LinearGradient colors={['#38BDF8', '#0284C7']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={n.avatar}>
-              <Text style={n.avatarText}>{order.driver.name?.[0] ?? '؟'}</Text>
+              <Text style={n.avatarText}>{order.driver.name?.[0] ?? tr('unknownInitial')}</Text>
             </LinearGradient>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[n.driverName, { color: b.ink }]} numberOfLines={1}>{order.driver.name}</Text>

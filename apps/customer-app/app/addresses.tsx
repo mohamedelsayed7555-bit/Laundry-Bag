@@ -188,7 +188,7 @@ export default function AddressesScreen() {
         const landmark = pick(f.landmark, street, autoLandmark)
         const building = pick(f.building, addr.house_number || '', autoBuilding)
         let label = pick(f.label, area, autoLabel)
-        if (!label) { label = 'عنوان جديد'; autoLabel.current = label }
+        if (!label) { label = t('newAddressLabel'); autoLabel.current = label }
         return { ...f, label, building, landmark }
       })
     } catch {}

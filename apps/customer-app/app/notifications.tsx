@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, FlatList, ActivityIndicator }
 import { useRouter, useFocusEffect } from 'expo-router'
 import { useAuth } from '../src/contexts/AuthContext'
 import { useLanguage } from '../src/contexts/LanguageContext'
+import { t } from '../src/i18n'
 import { supabase } from '../src/lib/supabase'
 import { SkeletonPage } from '../src/components/Skeleton'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -184,7 +185,7 @@ export default function NotificationsScreen() {
               {st.long ? (
                 <TouchableOpacity onPress={() => toggleOpen(item.id)} hitSlop={HIT} accessibilityRole="button">
                   <Text style={[n.more, { color: b.primary }]}>
-                    {isOpen ? (isEn ? 'Show less' : 'أقل') : (isEn ? 'Read more' : 'اقرأ المزيد')}
+                    {isOpen ? t('showLess') : t('readMore')}
                   </Text>
                 </TouchableOpacity>
               ) : null}

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Dimensions }
 import { LinearGradient } from 'expo-linear-gradient'
 import { CircleCheck, CircleX, TriangleAlert, CircleHelp, Info, type LucideIcon } from 'lucide-react-native'
 import { useBrand, F, SIZE } from './brand'
+import { t as tr } from '../i18n'
 
 const { width } = Dimensions.get('window')
 
@@ -55,7 +56,7 @@ export default function CustomAlert({ visible, title, message, type = 'info', bu
     }
   }, [visible])
 
-  const resolvedButtons = buttons ?? [{ text: 'حسناً', onPress: onDismiss }]
+  const resolvedButtons = buttons ?? [{ text: tr('ok'), onPress: onDismiss }]
   const t = tone[type]
   const Icon = ICONS[type]
 
@@ -130,7 +131,7 @@ export function useCustomAlert() {
   })
 
   const showAlert = useCallback((opts: ShowAlertOptions) => {
-    const wrappedButtons = (opts.buttons ?? [{ text: 'حسناً' }]).map(btn => ({
+    const wrappedButtons = (opts.buttons ?? [{ text: tr('ok') }]).map(btn => ({
       ...btn,
       onPress: async () => {
         setAlertState(prev => ({ ...prev, visible: false }))

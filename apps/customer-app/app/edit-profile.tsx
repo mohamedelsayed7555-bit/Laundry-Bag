@@ -217,7 +217,7 @@ export default function EditProfileScreen() {
               <Image source={{ uri: avatarUrl }} style={[s.avatarImage, { borderColor: b.page }]} />
             ) : (
               <LinearGradient colors={['#38BDF8', '#0284C7']} style={[s.avatarImage, s.avatarFallback, { borderColor: b.page }]}>
-                <Text style={s.avatarText}>{name?.[0] ?? '؟'}</Text>
+                <Text style={s.avatarText}>{name?.[0] ?? t('unknownInitial')}</Text>
               </LinearGradient>
             )}
           </LinearGradient>

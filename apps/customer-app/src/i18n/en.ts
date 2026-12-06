@@ -750,4 +750,20 @@ export default {
   guestHello: 'Welcome',
   guestSignInShort: 'Sign in',
   guestNotNow: 'Not now',
+
+  // Strings that used to be hardcoded in one language
+  readMore: 'Read more',
+  showLess: 'Show less',
+  homeTitle: 'Home',
+  newAddressLabel: 'New address',
+  mapYou: 'You',
+  mapDriver: 'Driver',
+  unknownInitial: '?',
+  notifChOrders: 'Order updates',
+  notifChOrderPlaced: 'Order confirmation',
+  notifChMessages: 'Messages',
+  notifChOffers: 'Offers and news',
+  saveMoney: 'Save',
+  notificationsLabel: 'Notifications',
+  callDriverLabel: 'Call driver',
 }

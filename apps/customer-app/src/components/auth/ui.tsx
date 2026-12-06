@@ -10,6 +10,7 @@ import * as Haptics from 'expo-haptics'
 import { Eye, EyeOff, CircleAlert, CircleCheck, ArrowLeft, ArrowRight, Globe } from 'lucide-react-native'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useLanguage } from '../../contexts/LanguageContext'
+import { t as tr } from '../../i18n'
 
 export const F = {
   regular: 'IBMPlexSansArabic_400Regular',
@@ -201,7 +202,7 @@ export function PhoneField({ value, onChangeText, error, autoFocus, onSubmitEdit
               onSubmitEditing={onSubmitEditing}
               returnKeyType="done"
               style={[s.phoneInput, { color: th.ink }]}
-              accessibilityLabel="Mobile number"
+              accessibilityLabel={tr('phone')}
             />
           </View>
         </View>

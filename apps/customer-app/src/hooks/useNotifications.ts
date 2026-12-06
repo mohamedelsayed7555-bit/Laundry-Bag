@@ -5,6 +5,7 @@ import * as Device from 'expo-device'
 import { Audio } from 'expo-av'
 import { router } from 'expo-router'
 import { supabase } from '../lib/supabase'
+import { t } from '../i18n'
 
 // Android fixes a channel's sound when the channel is first created, so the channels that carry the
 // custom sounds use new ids (the old silent-default ones are removed). Push senders must use these ids.
@@ -129,7 +130,7 @@ async function registerForPushNotifications(): Promise<string | null> {
       await Notifications.deleteNotificationChannelAsync(old).catch(() => {})
     }
     await Notifications.setNotificationChannelAsync(CHANNELS['order-updates'], {
-      name: 'تحديثات الطلبات',
+      name: t('notifChOrders'),
       importance: Notifications.AndroidImportance.MAX,
       sound: CHANNEL_SOUND['order-updates'],
       vibrationPattern: [0, 300, 150, 300],
@@ -138,14 +139,14 @@ async function registerForPushNotifications(): Promise<string | null> {
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     })
     await Notifications.setNotificationChannelAsync(CHANNELS['order-placed'], {
-      name: 'تأكيد الطلب',
+      name: t('notifChOrderPlaced'),
       importance: Notifications.AndroidImportance.HIGH,
       sound: CHANNEL_SOUND['order-placed'],
       vibrationPattern: [0, 200, 100, 200],
       lightColor: '#0ea5e9',
     })
     await Notifications.setNotificationChannelAsync(CHANNELS['messages'], {
-      name: 'الرسائل',
+      name: t('notifChMessages'),
       importance: Notifications.AndroidImportance.MAX,
       sound: CHANNEL_SOUND['messages'],
       vibrationPattern: [0, 180, 120, 180],
@@ -155,7 +156,7 @@ async function registerForPushNotifications(): Promise<string | null> {
     })
     // Offers/announcements from the dashboard: own channel so customers can mute them without muting their orders.
     await Notifications.setNotificationChannelAsync(CHANNELS['offers'], {
-      name: 'العروض والإعلانات',
+      name: t('notifChOffers'),
       importance: Notifications.AndroidImportance.HIGH,
       sound: CHANNEL_SOUND['offers'],
       vibrationPattern: [0, 150, 100, 150],

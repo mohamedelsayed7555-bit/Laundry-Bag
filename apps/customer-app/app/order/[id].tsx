@@ -16,6 +16,7 @@ import RatingSheet from '../../src/components/RatingSheet'
 import { Hourglass, CalendarDays, Car, MapPin, Package, WashingMachine, CircleCheck, Truck, PartyPopper, CircleX, RotateCcw, Smartphone, Star, TriangleAlert, ChevronDown, ChevronUp, Phone, MessageCircle, Wallet, CreditCard, Banknote, Landmark, Pencil, Gift, Check, type LucideIcon } from 'lucide-react-native'
 import { useBrand, Card, IconButton, BackIcon, FlowLines, Segments, Pill, money, F, SIZE, cardShadow, useStickyHeader, StickyBar } from '../../src/components/brand'
 import { PrimaryButton, SecondaryButton } from '../../src/components/auth/ui'
+import { t as tr } from '../../src/i18n'
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://kjqtrmedkvqfofwymoni.supabase.co'
 
@@ -40,7 +41,7 @@ function buildTrackingMapHTML(driverLat: number, driverLng: number, customerLat?
   const customerMarker = customerLat && customerLng
     ? `var custMarker = L.marker([${customerLat}, ${customerLng}], {
         icon: L.divIcon({ className: '', html: '<div style="background:#10b981;width:14px;height:14px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4)"></div>', iconSize: [14, 14], iconAnchor: [7, 7] })
-      }).addTo(map).bindPopup('You');`
+      }).addTo(map).bindPopup('${tr('mapYou')}');`
     : ''
   return `<!DOCTYPE html>
 <html><head>
@@ -55,7 +56,7 @@ function buildTrackingMapHTML(driverLat: number, driverLng: number, customerLat?
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
   var driverMarker = L.marker([${driverLat}, ${driverLng}], {
     icon: L.divIcon({ className: '', html: '<div style="background:#3b82f6;width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5)"></div>', iconSize: [16, 16], iconAnchor: [8, 8] })
-  }).addTo(map).bindPopup('Driver');
+  }).addTo(map).bindPopup('${tr('mapDriver')}');
   ${customerMarker}
   window.updateDriver = function(lat, lng) {
     driverMarker.setLatLng([lat, lng]);
@@ -292,7 +293,7 @@ export default function OrderDetailsScreen() {
       </View>
       <Text style={[n.loadingText, { color: b.muted }]}>{t('orderNotFound')}</Text>
       <View style={{ marginTop: 20, paddingHorizontal: 24 }}>
-        <PrimaryButton title={isEn ? 'My orders' : 'طلباتي'} onPress={() => router.replace('/(tabs)/orders')} />
+        <PrimaryButton title={t('myOrders')} onPress={() => router.replace('/(tabs)/orders')} />
       </View>
     </View>
   )

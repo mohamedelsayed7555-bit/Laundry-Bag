@@ -503,7 +503,7 @@ export default function HomeScreen() {
 
   return (
     <>
-    <StickyBar scrollY={scrollY} title={profile?.name ?? 'الرئيسية'} />
+    <StickyBar scrollY={scrollY} title={profile?.name ?? t('homeTitle')} />
     <RNAnimated.ScrollView
       style={[s.container, { backgroundColor: b.page }]}
       contentContainerStyle={[s.content, { paddingTop: insets.top + 12 }]}
@@ -523,7 +523,7 @@ export default function HomeScreen() {
               <Image source={{ uri: profile.avatar_url }} style={[s.avatarImg, { borderColor: b.page }]} />
             ) : (
               <View style={[s.avatarImg, s.avatarFallback, { borderColor: b.page }]}>
-                <Text style={s.avatarText}>{profile?.name?.[0] ?? '؟'}</Text>
+                <Text style={s.avatarText}>{profile?.name?.[0] ?? t('unknownInitial')}</Text>
               </View>
             )}
           </LinearGradient>
@@ -553,7 +553,7 @@ export default function HomeScreen() {
             </View>
           )}
         </IconButton>
-        <IconButton onPress={() => router.push(session ? '/notifications' : '/(auth)/welcome')} label="Notifications">
+        <IconButton onPress={() => router.push(session ? '/notifications' : '/(auth)/welcome')} label={t('notificationsLabel')}>
           <Bell size={19} color={b.ink} />
           {unreadCount > 0 && (
             <View style={[s.badge, { backgroundColor: '#EF4444', borderColor: b.raised }]}>
@@ -590,7 +590,7 @@ export default function HomeScreen() {
               </View>
             </View>
             {liveOrder.driver?.phone ? (
-              <IconButton onPress={() => callDriver(liveOrder.driver?.phone)} label="Call driver" tone="tint">
+              <IconButton onPress={() => callDriver(liveOrder.driver?.phone)} label={t('callDriverLabel')} tone="tint">
                 <Phone size={17} color={b.accentIcon} />
               </IconButton>
             ) : null}

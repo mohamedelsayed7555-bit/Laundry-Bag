@@ -515,4 +515,19 @@ export default {
   guestHello: 'أهلاً بيك',
   guestSignInShort: 'دخول',
   guestNotNow: 'مش دلوقتي',
+
+  // نصوص كانت مكتوبة في الكود بلغة واحدة
+  readMore: 'اقرأ المزيد',
+  showLess: 'أقل',
+  homeTitle: 'الرئيسية',
+  newAddressLabel: 'عنوان جديد',
+  mapYou: 'موقعك',
+  mapDriver: 'السائق',
+  unknownInitial: '؟',
+  notifChOrders: 'تحديثات الطلبات',
+  notifChOrderPlaced: 'تأكيد الطلب',
+  notifChMessages: 'الرسائل',
+  notifChOffers: 'العروض والإعلانات',
+  notificationsLabel: 'الإشعارات',
+  callDriverLabel: 'كلّم السائق',
 }
