@@ -49,13 +49,24 @@ export default function ReceiptPage() {
     ;(async () => {
       const [{ data: o, error: e }, { data: s }, { data: pr }] = await Promise.all([
         supabase.from('orders')
-          .select('order_number, created_at, status, items, items_count, subtotal, discount, discount_label, delivery_fee, total, payment_method, payment_status, notes, order_type, gift_included, customer:users!orders_customer_id_fkey(name, phone, customer_code), address:addresses(label, building, floor, apartment, landmark)')
+          .select('order_number, created_at, status, items, items_count, subtotal, discount, discount_label, delivery_fee, total, payment_method, payment_status, notes, order_type, gift_included, customer_id, address_id, customer:users!orders_customer_id_fkey(name, phone, customer_code)')
           .eq('id', id).single(),
         supabase.from('settings').select('key, value').in('key', ['contact_info']),
         supabase.from('prices').select('item_type, service_type, unit'),
       ])
       if (e || !o) { setError('مفيش طلب بالرقم ده'); return }
-      setOrder(o)
+      // العنوان مابيتجابش بـ embed على addresses. سياسة الصف الوحيدة على الجدول
+      // هي addresses_own (user_id = auth.uid())، ومفيش سياسة للستاف، والـ embed
+      // في PostgREST هو left join — فالصف المحجوب بيرجع null من غير أي error.
+      // النتيجة: العنوان مكانه كان فاضي في كل فاتورة. بناخده من
+      // admin_list_addresses، وهي security definer وبتتأكد من is_staff() جوّه،
+      // فمفيش أي تعديل على صلاحيات الجدول.
+      let addr: any = null
+      if (o.address_id && o.customer_id) {
+        const { data: list } = await supabase.rpc('admin_list_addresses', { p_user_id: o.customer_id })
+        addr = (Array.isArray(list) ? list : []).find((a: any) => a?.id === o.address_id) ?? null
+      }
+      setOrder({ ...o, address: addr })
       const raw = (k: string) => s?.find((r: any) => r.key === k)?.value
       const contact = raw('contact_info') as any
       setShop({ phone: String(contact?.phone ?? '') })
