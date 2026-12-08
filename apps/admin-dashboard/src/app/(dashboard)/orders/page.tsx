@@ -55,6 +55,9 @@ export default function OrdersPage() {
   const [showAdd, setShowAdd] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulkUpdating, setBulkUpdating] = useState(false)
+  // طلبات حالتها بتتغير دلوقتي — القفل ضد الضغطة المكررة
+  const advancing = useRef<Set<string>>(new Set())
+  const [advancingIds, setAdvancingIds] = useState<Set<string>>(new Set())
   const [drivers, setDrivers] = useState<any[]>([])
   const [customers, setCustomers] = useState<any[]>([])
   const [custAddresses, setCustAddresses] = useState<any[]>([])
@@ -219,6 +222,21 @@ export default function OrdersPage() {
   // Customer notifications (in-app + push) are sent by the database on every status change.
 
   async function advanceStatus(order: any) {
+    // الزرار بيتغير للحالة اللي بعدها فوراً، فضغطة تانية بعد جزء من الثانية
+    // كانت بتاخد الطلب خطوة زيادة. الضغطة التانية دلوقتي بتتجاهل لحد ما
+    // السيرفر يرد. طلب #0092 عدى ٣ حالات في ١.٤ ثانية من دبل كليك واحد.
+    if (advancing.current.has(order.id)) return
+    advancing.current.add(order.id)
+    setAdvancingIds(new Set(advancing.current))
+    try {
+      await advanceStatusInner(order)
+    } finally {
+      advancing.current.delete(order.id)
+      setAdvancingIds(new Set(advancing.current))
+    }
+  }
+
+  async function advanceStatusInner(order: any) {
     const isWalkin = order.notes?.includes('[من المحل]')
     const flow = isWalkin ? walkinStatusFlow : statusFlow
     const next = flow[order.status]
@@ -1022,7 +1040,8 @@ export default function OrdersPage() {
                 const next = flow[detail.status]
                 return next && hasPermission('orders.edit') ? (
                   <button onClick={() => advanceStatus(detail)}
-                    className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-l from-primary-500 to-primary-600 text-white p-3 rounded-xl font-semibold text-sm hover:shadow-glow-green transition-all">
+                    disabled={advancingIds.has(detail.id)}
+                    className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-l from-primary-500 to-primary-600 text-white p-3 rounded-xl font-semibold text-sm hover:shadow-glow-green transition-all disabled:opacity-60 disabled:cursor-not-allowed">
                     <ArrowRight size={16} /> {ORDER_STATUS_LABELS[next as OrderStatus]}
                   </button>
                 ) : null

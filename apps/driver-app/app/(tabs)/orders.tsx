@@ -160,6 +160,9 @@ export default function DriverOrdersScreen() {
     setOpenItems(prev => ({ ...prev, [id]: !prev[id] }))
   }, [])
   const driverLocRef = useRef<Point | null>(null)
+  // طلبات حالتها بتتبعت دلوقتي — القفل ضد الدوسة المكررة
+  const updating = useRef<Set<string>>(new Set())
+  const [updatingIds, setUpdatingIds] = useState<Set<string>>(new Set())
   const lastLoadRef = useRef(0)
   const lastLocRef = useRef(0)
 
@@ -283,6 +286,22 @@ export default function DriverOrdersScreen() {
   })
 
   async function updateStatus(orderId: string, newStatus: string) {
+    // دوسة مكررة على «تأكيد» كانت بتبعت نفس التغيير مرتين: طلب #0007 اتسجل
+    // «تم الاستلام» مرتين بفرق ٠.١٥ ثانية. الفحص تحت بيقرا الحالة من الستيت،
+    // والستيت لسه متغيرتش في اللحظة دي، فالاتنين كانوا بيعدوا. القفل في ref
+    // عشان يتكتب فوراً من غير ما يستنى رندر.
+    if (updating.current.has(orderId)) return
+    updating.current.add(orderId)
+    setUpdatingIds(new Set(updating.current))
+    try {
+      await updateStatusInner(orderId, newStatus)
+    } finally {
+      updating.current.delete(orderId)
+      setUpdatingIds(new Set(updating.current))
+    }
+  }
+
+  async function updateStatusInner(orderId: string, newStatus: string) {
     // Validate transition and ownership
     const currentOrder = orders.find(o => o.id === orderId)
     if (currentOrder && !canTransitionTo(currentOrder.status as any, newStatus as any)) {
@@ -531,7 +550,8 @@ export default function DriverOrdersScreen() {
 
           {action && (
             <TouchableOpacity
-              style={s.actionBtnWrap}
+              style={[s.actionBtnWrap, updatingIds.has(item.id) && s.actionBtnBusy]}
+              disabled={updatingIds.has(item.id)}
               onPress={() => showAlert({ title: 'تأكيد', message: `${action.label}؟`, type: 'confirm', buttons: [
                 { text: 'إلغاء', style: 'cancel' },
                 { text: 'تأكيد', onPress: () => updateStatus(item.id, action.status) },
@@ -683,6 +703,7 @@ export default function DriverOrdersScreen() {
         <FlatList
           data={filteredOrders}
           renderItem={renderOrder}
+          extraData={updatingIds}
           keyExtractor={item => item.id}
           contentContainerStyle={{ gap: 14, paddingBottom: 100 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
@@ -816,6 +837,7 @@ const s = StyleSheet.create({
   ratingNote: { fontSize: 11, color: colors.navy[300], fontStyle: 'italic', flex: 1 },
 
   actionBtnWrap: { borderRadius: 16, overflow: 'hidden', marginTop: 12 },
+  actionBtnBusy: { opacity: 0.6 },
   actionBtn: { padding: 14, alignItems: 'center', borderRadius: 16 },
   actionText: { fontSize: 15, fontWeight: '800', color: '#fff' },
 
