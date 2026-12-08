@@ -119,6 +119,10 @@ export default function ReceiptPage() {
     addr?.floor && `دور ${addr.floor}`,
     addr?.apartment && `شقة ${addr.apartment}`,
   ].filter(Boolean).join(' · ')
+  // طلب المحل مالوش عنوان توصيل، وده صح. الفرق بينه وبين طلب توصيل ناقص
+  // عنوانه لازم يبان، وإلا التحذير هيطلع على كل طلبات المحل بالغلط.
+  const isWalkin = String(order.notes ?? '').includes('[من المحل]')
+  const hasAddress = Boolean(addr?.label || addrLine || addr?.landmark)
 
   const Head = ({ copy }: { copy: string }) => (
     <div className="head">
@@ -138,12 +142,19 @@ export default function ReceiptPage() {
       {order.customer?.customer_code && (
         <div className="kv"><span>الكود</span><b dir="ltr">{order.customer.customer_code}</b></div>
       )}
-      {addr?.label && <div className="kv"><span>العنوان</span><b>{addr.label}</b></div>}
-      {addrLine && <div className="note">{addrLine}</div>}
-      {addr?.landmark && <div className="note">{addr.landmark}</div>}
+      {!isWalkin && (hasAddress ? (
+        <div className="addr">
+          <div className="addr-h">عنوان التوصيل</div>
+          {addr?.label && <div className="addr-v">{addr.label}</div>}
+          {addrLine && <div className="addr-s">{addrLine}</div>}
+          {addr?.landmark && <div className="addr-s">علامة مميزة: {addr.landmark}</div>}
+        </div>
+      ) : (
+        <div className="warn">⚠ طلب توصيل من غير عنوان مسجّل</div>
+      ))}
       {withPrices && (
         <div className="kv"><span>الاستلام</span>
-          <b>{order.order_type === 'walkin' ? 'من المحل' : 'توصيل'}</b></div>
+          <b>{isWalkin ? 'من المحل' : 'توصيل'}</b></div>
       )}
     </>
   )
@@ -300,6 +311,21 @@ const lineTotal = (i: { price: number; quantity: number; area_m2?: number }) =>
         .kv b { font-weight: 700; text-align: left; }
         .kv.disc b { font-weight: 900; }
         .note { font-size: 10px; margin-top: 0.6mm; }
+
+        /* عنوان التوصيل: بلوك بعرض الورق كله. overflow-wrap عشان أي كلمة
+           طويلة تتكسر جوه البرواز بدل ما تخرج بره حدود الـ٦٨ مم وتتقص. */
+        .addr {
+          border: 1px solid #000; border-radius: 1.5mm;
+          padding: 1.2mm 2mm; margin-top: 1.4mm;
+        }
+        .addr-h { font-size: 9.5px; font-weight: 700; margin-bottom: 0.3mm; }
+        .addr-v { font-size: 12.5px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
+        .addr-s { font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+        .warn {
+          border: 2px solid #000; border-radius: 1.5mm;
+          padding: 1.6mm 2mm; margin-top: 1.4mm;
+          text-align: center; font-weight: 900; font-size: 11.5px;
+        }
         .note.box { border: 1px solid #000; border-radius: 1.5mm; padding: 1.2mm 2mm; margin-top: 2mm; font-size: 10.5px; }
         .gift { margin-top: 1.5mm; font-weight: 700; font-size: 11px; }
 
