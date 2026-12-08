@@ -66,6 +66,12 @@ export default function OrdersPage() {
   const [messages, setMessages] = useState<any[]>([])
   const [msgsLoading, setMsgsLoading] = useState(false)
   const [cancelModal, setCancelModal] = useState<{ id: string; orderNumber: string } | null>(null)
+  // تأكيد تقديم الحالة. زرار واحد بيمشي في الحالات، فتلات دوسات ورا بعض
+  // كانت بتاخد الطلب تلات خطوات: طلب #0093 عدى assigned→arrived→picked_up→processing
+  // في ٤ ثواني من تلات دوسات بفارق ٢.٧ و١.١ ثانية. القفل اللي بيستنى رد
+  // السيرفر مابيمنعش ده، لأن الرد بيكون وصل خلاص. تطبيق السائق فيه تأكيد
+  // من الأصل، والداشبورد كان الحساب الوحيد اللي زراره من غير حماية.
+  const [advanceConfirm, setAdvanceConfirm] = useState<{ id: string; orderNumber: string; from: string; to: string } | null>(null)
   const [cancelReason, setCancelReason] = useState('')
   const [cancelledByFilter, setCancelledByFilter] = useState<'all' | 'admin' | 'customer'>('all')
   const [deliveryFeeSetting, setDeliveryFeeSetting] = useState(0)
@@ -1039,7 +1045,10 @@ export default function OrdersPage() {
                 const flow = isWalkin ? walkinStatusFlow : statusFlow
                 const next = flow[detail.status]
                 return next && hasPermission('orders.edit') ? (
-                  <button onClick={() => advanceStatus(detail)}
+                  <button onClick={() => setAdvanceConfirm({
+                      id: detail.id, orderNumber: detail.order_number,
+                      from: detail.status, to: next,
+                    })}
                     disabled={advancingIds.has(detail.id)}
                     className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-l from-primary-500 to-primary-600 text-white p-3 rounded-xl font-semibold text-sm hover:shadow-glow-green transition-all disabled:opacity-60 disabled:cursor-not-allowed">
                     <ArrowRight size={16} /> {ORDER_STATUS_LABELS[next as OrderStatus]}
@@ -1469,6 +1478,42 @@ export default function OrdersPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* تأكيد تقديم الحالة. زرار التأكيد مش في نفس مكان الزرار الأصلي،
+          عشان دوسة تانية بالغلط ماتقعش عليه. */}
+      <Modal open={!!advanceConfirm} onClose={() => setAdvanceConfirm(null)}
+        title={`تقديم حالة الطلب ${advanceConfirm?.orderNumber ?? ''}`}>
+        {advanceConfirm && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-center gap-3 py-2">
+              <span className="px-3 py-2 rounded-xl bg-gray-100 text-gray-600 text-sm font-medium">
+                {ORDER_STATUS_LABELS[advanceConfirm.from as OrderStatus] ?? advanceConfirm.from}
+              </span>
+              <ArrowRight size={18} className="text-gray-400" />
+              <span className="px-3 py-2 rounded-xl bg-primary-50 text-primary-700 text-sm font-bold">
+                {ORDER_STATUS_LABELS[advanceConfirm.to as OrderStatus] ?? advanceConfirm.to}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setAdvanceConfirm(null)}
+                className="flex-1 px-6 py-3 border border-surface-border rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-50 transition-colors">
+                تراجع
+              </button>
+              <button
+                onClick={() => {
+                  const order = orders.find(o => o.id === advanceConfirm.id)
+                    ?? (detail?.id === advanceConfirm.id ? detail : null)
+                  setAdvanceConfirm(null)
+                  if (order) advanceStatus(order)
+                  else { toast('تعذّر قراءة الطلب — جاري التحديث', 'error'); loadOrders() }
+                }}
+                className="flex-1 bg-gradient-to-l from-primary-500 to-primary-600 text-white p-3 rounded-xl font-semibold text-sm hover:shadow-glow-green transition-all">
+                تأكيد التقديم
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
     </PermissionGate>
