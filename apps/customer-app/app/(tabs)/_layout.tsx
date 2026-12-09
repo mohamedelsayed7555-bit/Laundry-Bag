@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Tabs } from 'expo-router'
+import { Redirect, Tabs } from 'expo-router'
 import { View, StyleSheet, Platform, UIManager } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { Home, ClipboardList, Plus, MessageCircle, User } from 'lucide-react-native'
@@ -126,6 +126,16 @@ export default function TabsLayout() {
   const b = useBrand()
   const { t } = useLanguage()
   const unread = useUnreadMessages()
+  const { session, profile, loading } = useAuth()
+
+  // الحارس على الرقم كان في app/index.tsx بس، وده بيشتغل مرة واحدة عند فتح
+  // التطبيق. فحساب جوجل (جوجل مابيديناش رقم) كان يوصل لشاشة الرقم، يرجع
+  // منها، ويلاقي نفسه جوه التطبيق ويقدر يفتح السلة. السيرفر كان بيرفض الطلب
+  // بـphone_required، فمفيش طلب اتعمل من غير رقم، لكن العميل كان بياخد رسالة
+  // خطأ بدل ما ياخد شاشة الرقم. الحارس هنا بيقفل الباب نفسه.
+  if (loading) return null
+  if (!session) return <Redirect href="/(auth)/welcome" />
+  if (profile && !profile.phone) return <Redirect href="/(auth)/complete-profile" />
 
   return (
     <>
