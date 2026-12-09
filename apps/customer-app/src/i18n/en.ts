@@ -766,4 +766,28 @@ export default {
   saveMoney: 'Save',
   notificationsLabel: 'Notifications',
   callDriverLabel: 'Call driver',
+
+  // أصناف وأسعار جديدة اتضافت من المحل بعد آخر مراجعة للترجمة. بعض الأسماء
+  // متكتبة في الكتالوج بمسافة زايدة في الآخر، والمفتاح هنا هو اسم الصنف
+  // بالحرف زي ما هو في جدول prices — فالمسافة دي مقصودة ولازم تفضل، وإلا
+  // العميل الإنجليزي بيشوف الاسم العربي.
+  'item:أنتريه كامل ': 'Full Living Room Set',
+  'item:بالطو طبيب ': 'Lab Coat',
+  'item:بنطلون جلد ': 'Leather Trousers',
+  'item:بنطلون كتان ': 'Linen Trousers',
+  'item:تيشيرت طويل ': 'Long-Sleeve T-Shirt',
+  'item:جاكت ووتر بروف ': 'Waterproof Jacket',
+  'item:جاكيت بامب ': 'Puffer Jacket',
+  'item:جاكيت جلد': 'Leather Jacket',
+  'item:جاكيت صوف ': 'Wool Jacket',
+  'item:جاكيت كلاسك ': 'Classic Jacket',
+  'item:خداديه ': 'Cushion',
+  'item:ستارز رياضي ': 'Sports Sneakers',
+  'item:سجاده عادي ثقيله ': 'Standard Heavy Rug (price per m²)',
+  'item:فيست بامب': 'Puffer Vest',
+  'item:فيست بامب ': 'Puffer Vest',
+  'item:كرسي ليزي بوي ': 'Recliner Armchair',
+  'item:كرسي ليزي بوي كبير ': 'Large Recliner Armchair',
+  'item:كنبة كبيره ': 'Large Sofa',
+  'item:مشايه صوف لا تزيد عن المتر ': 'Wool Runner Rug (up to 1 m)',
 }
